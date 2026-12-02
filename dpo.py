@@ -18,14 +18,17 @@ bf16으로 들고 있으면(GPU 2.4GB) 정책(fp32 가중치 + autocast)과 연�
 - log π(y|x)는 응답 토큰의 로그확률 합. 문맥(질문) 토큰은 세지 않는다.
 - chosen과 rejected를 한 배치로 묶어 forward 한 번.
 - 64K vocab이라 응답 위치의 hidden만 골라 lm_head를 청크 단위로 (gradient checkpointing).
-- 시작 시 정책 = 참조이므로 loss는 정확히 ln 2 ≈ 0.693 — 학습이 제대로 도는지 첫 확인점.
+- 시작 시 정책 = 참조이므로 val loss는 정확히 ln 2 ≈ 0.693 — 학습이 제대로 도는지 첫 확인점. 첫 학습 step의
+  loss도 ln 2에 가깝다 (배치 구성이 달라 bf16 반올림만큼, 1e-2 안쪽). 크게 벗어나면 쌍과 참조 로그확률의
+  짝이 어긋난 것이다.
 
 데이터 (JSONL 한 줄, 셋 중 하나):
   {"prompt": "질문", "chosen": "좋은 답", "rejected": "나쁜 답"}
   {"messages": [...이전 대화...], "chosen": "좋은 답", "rejected": "나쁜 답"}
   {"chosen": [...대화..., {"role": "assistant", ...}], "rejected": [...같은 대화..., {...}]}
       (UltraFeedback-binarized 형식: 마지막 assistant 턴만 다르다)
-  --data hf:<dataset> 이면 HuggingFace 데이터셋의 train split을 같은 규칙으로 읽는다.
+  --data hf:<dataset>[:<split>] 이면 HuggingFace 데이터셋의 그 split(기본 train)을 같은 규칙으로 읽는다
+      (표준 UltraFeedback-binarized는 hf:HuggingFaceH4/ultrafeedback_binarized:train_prefs — train split이 없다).
 
 사용:
   python dpo.py --base checkpoints/sft_1b/latest.pt --config dpo_1b --data prefs.jsonl
@@ -43,7 +46,7 @@ import time
 import torch
 import torch.nn.functional as F
 
-from chat import encode_prompt, nfc
+from chat import fit_messages, nfc
 from model import GPT
 from sample import device_type_of, load_checkpoint, pick_device
 from sft import RESUME_FILE, already_past, data_fingerprint, load_resume, refuse_stale_resume, save_resume
@@ -77,25 +80,33 @@ def encode_pair(tok, ctx, chosen, rejected, max_len, min_resp=4):
     """(문맥 ids, chosen 응답 ids, rejected 응답 ids). 응답은 <|im_end|>까지 포함.
 
     문맥 + 응답 = chat.encode_messages(문맥 + [assistant 응답])와 토큰 단위로 같다
-    (SFT 때와 같은 형식). 너무 길면 문맥은 앞에서, 응답은 뒤에서 자른다.
+    (SFT 때와 같은 형식). 너무 길면 문맥은 chat.fit_messages로 줄이고(오래된 턴부터, 템플릿 머리는 그대로 —
+    예전엔 토큰 단위로 앞을 잘라 <|im_start|>user 머리 없이 문장 중간에서 시작했다), 응답은 뒤에서 자른다.
+
+    버리는 쌍: 잘라서 응답이 min_resp토큰도 안 남은 쌍, 잘린 뒤 두 응답이 같아진 쌍(loss가 늘 ln 2,
+    gradient 0인데 보상 정확도에는 틀린 것으로 들어갔다). 원래 짧은 응답('가')은 잘린 게 아니라서 남긴다.
     """
     end = tok.special_tokens["<|im_end|>"]
-    p = encode_prompt(tok, ctx)
     cr = [tok.encode(nfc(x)) + [end] for x in (chosen, rejected)]  # SFT 템플릿처럼 NFC (NFD면 10배 토큰)
-    room = max_len - max(len(x) for x in cr)
-    if room < len(p):  # 응답이 길면 문맥을 앞에서 잘라 응답 자리를 확보 (최대 절반)
-        p = p[-max(max_len // 2, room):]
-    cr = [x[: max_len - len(p)] for x in cr]
-    if min(len(x) for x in cr) < min_resp:
+    room = max(max_len // 2, max_len - max(len(x) for x in cr))  # 응답이 길어도 문맥에 절반은 남긴다
+    try:
+        p = fit_messages(tok, ctx, room)
+    except ValueError:  # max_len이 너무 작아 대화 템플릿도 안 들어간다
         return None
-    return p, cr[0], cr[1]
+    cut = [x[: max_len - len(p)] for x in cr]
+    if any(len(a) < len(b) and len(a) < min_resp for a, b in zip(cut, cr)) or cut[0] == cut[1]:
+        return None
+    return p, cut[0], cut[1]
 
 
 def iter_rows(path, limit=None):
     if path.startswith("hf:"):
-        from datasets import load_dataset
+        from datasets import load_dataset, load_from_disk
 
-        ds = load_dataset(path[3:], split="train")
+        name, _, split = path[3:].partition(":")
+        split = split or "train"
+        # 로컬에 save_to_disk한 데이터셋 폴더도 받는다 (테스트·오프라인)
+        ds = load_from_disk(name)[split] if os.path.isdir(name) else load_dataset(name, split=split)
         rows = ds if limit is None else ds.select(range(min(limit, len(ds))))
         yield from rows
         return
@@ -186,7 +197,8 @@ def policy_logprobs(policy, batch, pad_id, device, device_type):
 def reference_logprobs(model, pairs, pad_id, B, device, device_type) -> torch.Tensor:
     """학습 시작 전 모델로 모든 쌍의 log π_ref를 계산 → (N, 2) [chosen, rejected].
 
-    학습 때와 같은 함수·같은 autocast로 계산하므로 step 0의 정책과 정확히 같은 값이다.
+    학습 때와 같은 함수·같은 autocast로 계산한다. 같은 배치 구성이면(val 평가) step 0의 정책과 정확히 같은
+    값이고, 섞인 학습 배치에서는 패딩 길이가 달라 bf16 반올림만큼(쌍당 1e-2 nats 안쪽) 다르다.
     """
     model.eval()
     out = []
