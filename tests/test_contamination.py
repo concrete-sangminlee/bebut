@@ -1,5 +1,7 @@
 """오염 검사 도구 검증: 심어 둔 문항은 잡고, 무관한 문항은 잡지 않는다."""
 
+import json
+
 import pytest
 
 from eval import format_copa
@@ -239,3 +241,40 @@ def test_save_and_load_found_merge(tmp_path):
     assert report(per_item, index, found, verified)[1] == run(PLANTED)[1]
     with pytest.raises(SystemExit):  # 다른 설정으로 만든 결과는 섞지 않는다
         load_found([tmp_path / "0.json"], index_digest(index, 0.6), {}, {}, {})
+
+
+def test_haerae_reference_header_and_nan_are_not_keyed():
+    """HAE-RAE 질문 623/1,538개가 "질문 ### 참고:지문"이고 98개는 지문 자리가 "nan"이다. 통째로 키를
+    만들면 짧은 질문은 키가 전부 "참고 nan"을 가로질러, 학습 데이터에 그대로 있어도 잡히지 않았다
+    (실데이터에서 그대로 베낀 문항의 15%를 놓쳤다)."""
+    from evals.contamination import haerae_fields
+
+    q = "2018 동계 올림픽을 주최한 도시로 옳은 것은? ### 참고:nan"
+    assert haerae_fields(q) == ["2018 동계 올림픽을 주최한 도시로 옳은 것은?"]
+    stem, ref = "빈칸에 들어갈 가장 알맞은 것을 고르십시오.", "외국에 나가려면 빈칸이 반드시 있어야 해요."
+    assert haerae_fields(f"{stem}  ### 참고: {ref}") == [stem, ref]
+
+    def items():
+        yield "haerae", "haerae/General Knowledge/5", [haerae_fields(q)], ("평창", ["평창", "서울", "부산", "대구"])
+
+    res, ids = run([("copy", 0, "2018 동계 올림픽을 주최한 도시로 옳은 것은? 평창")], items=items)
+    assert ids == ["haerae/General Knowledge/5"]
+
+
+def test_train_jsonl_reads_dpo_and_null_content(tmp_path):
+    from evals.contamination import iter_train
+
+    rows = [{"prompt": KMMLU_Q, "chosen": "담자균류입니다", "rejected": "모르겠다"},
+            {"chosen": [{"role": "user", "content": OTHER_Q}, {"role": "assistant", "content": "고인돌"}],
+             "rejected": [{"role": "user", "content": OTHER_Q}, {"role": "assistant", "content": "널무덤"}]},
+            {"messages": [{"role": "system", "content": None}, {"role": "user", "content": SHORT_Q}]}]
+    path = tmp_path / "pref.jsonl"
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    texts = [t for _, _, t in iter_train([], [str(path)])]
+    assert KMMLU_Q in texts[0] and "담자균류입니다" in texts[0]
+    assert OTHER_Q in texts[1] and "고인돌" in texts[1]
+    assert SHORT_Q in texts[2]
+    res, ids = run(iter_train([], [str(path)]))
+    assert {"kmmlu/Biology/0", "kobest/copa/7"} <= set(ids)
+    # 대화 목록형은 질문 뒤에 다른 보기(rejected의 널무덤)도 이어져 오염으로 확정하지 않지만, 질문 겹침은 잡는다
+    assert res["haerae"]["flagged"] == 1

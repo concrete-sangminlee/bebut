@@ -60,10 +60,22 @@ def nll_and_top1(logits: np.ndarray, ids: list[int]):
     return -lp.gather(1, tgt[:, None])[:, 0].numpy(), lp.argmax(-1).numpy()
 
 
-def summarize(nll: np.ndarray, top1: np.ndarray, ref_nll=None, ref_top1=None) -> dict:
+def ppl_change_ci(nll, ref_nll, n_chunks, samples=2000, seed=0, level=0.95):
+    """기준 대비 ppl 변화율(%)의 짝지은 부트스트랩 신뢰구간. 같은 묶음 안의 토큰은 서로 독립이 아니라
+    묶음 단위로 다시 뽑는다. 묶음 길이가 같으므로 ppl 비 = exp(묶음별 평균 손실 차이의 평균)."""
+    d = (np.asarray(nll, dtype=np.float64) - ref_nll).reshape(n_chunks, -1).mean(axis=1)
+    idx = np.random.default_rng(seed).integers(0, n_chunks, (samples, n_chunks))
+    ratios = 100 * (np.exp(d[idx].mean(axis=1)) - 1)
+    lo, hi = np.quantile(ratios, [(1 - level) / 2, (1 + level) / 2])
+    return [float(lo), float(hi)]
+
+
+def summarize(nll: np.ndarray, top1: np.ndarray, ref_nll=None, ref_top1=None, n_chunks=None) -> dict:
     r = {"ppl": float(math.exp(nll.mean())), "nll": float(nll.mean()), "tokens": int(nll.size)}
     if ref_nll is not None:
         r["ppl_change_pct"] = 100 * (r["ppl"] / math.exp(ref_nll.mean()) - 1)
+        if n_chunks and n_chunks > 1:  # 변화가 글의 우연인지 — 0을 걸치면 이 글로는 차이를 말할 수 없다
+            r["ppl_change_pct_ci95"] = ppl_change_ci(nll, ref_nll, n_chunks)
         r["mean_abs_nll_diff"] = float(np.abs(nll - ref_nll).mean())
         r["top1_agreement"] = float((top1 == ref_top1).mean())
     return r
@@ -126,6 +138,20 @@ def llama_scores(path, chunks, ctx, threads):
     return np.concatenate(nll), np.concatenate(top1)
 
 
+def check_llama_types(types):
+    """--llama-types를 측정 전에 확인한다. 예전엔 모델을 읽고 기준·F16·Q8_0·Q4_0을 다 잰 뒤(1.7B면
+    수십 분) 마지막에 AttributeError로 죽었고, 그때까지 잰 결과도 저장되지 않았다."""
+    if not types:
+        return
+    import llama_cpp
+
+    known = sorted(k.removeprefix("LLAMA_FTYPE_MOSTLY_").lower() for k in dir(llama_cpp)
+                   if k.startswith("LLAMA_FTYPE_MOSTLY_"))
+    bad = [t for t in types if t.lower() not in known]
+    if bad:
+        raise SystemExit(f"llama.cpp가 모르는 형식: {bad} (가능: {' '.join(known)})")
+
+
 def llama_quantize(src, dst, ftype, threads):
     """llama.cpp 자체 양자화기로 GGUF(src, F16)를 ftype(예: "q4_k_m")으로 다시 양자화해 dst에 쓴다."""
     import llama_cpp
@@ -179,6 +205,7 @@ def main():
 
     from tokenizer.compare import _stream
 
+    check_llama_types(args.llama_types)
     t0 = time.time()
     bebut_tok = ByteBPETokenizer.load(args.tokenizer)
     if args.ckpt:
@@ -203,9 +230,17 @@ def main():
         raise SystemExit(f"글이 너무 짧다: {args.ctx}토큰을 채우는 문서가 없다 (--kb를 늘리거나 --ctx를 줄이세요)")
     print(f"글: 문서 {len(docs)}개 → {args.ctx}토큰 묶음 {len(chunks)}개", flush=True)
 
+    def save():  # 결과가 하나 나올 때마다 — 뒤의 형식에서 실패해도 앞의 측정은 남는다
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as f:
+                json.dump({"model": name, "params": params, "ctx": args.ctx, "chunks": len(chunks),
+                           "text": "FineWeb-2 ko test", "results": results}, f, ensure_ascii=False, indent=1)
+
+    n = len(chunks)
     t = time.time()
     ref_nll, ref_top1 = torch_reference(model, chunks)
     results = {"torch_fp32": {**summarize(ref_nll, ref_top1), "seconds": round(time.time() - t)}}
+    save()
     print(f"기준 (PyTorch fp32): ppl {results['torch_fp32']['ppl']:.3f}", flush=True)
 
     check = {}
@@ -213,7 +248,7 @@ def main():
         t = time.time()
         check = torch_dequant_scores(model, chunks, [q for q in args.types if q in ("q8_0", "q4_0")])
         for q, (nll, top1) in check.items():
-            r = summarize(nll, top1, ref_nll, ref_top1)
+            r = summarize(nll, top1, ref_nll, ref_top1, n)
             print(f"교차 확인 (PyTorch, {q} 가중치): ppl {r['ppl']:.3f} ({r['ppl_change_pct']:+.2f}%)", flush=True)
         print(f"  {time.time() - t:.0f}초", flush=True)
 
@@ -232,26 +267,26 @@ def main():
             if label.startswith("llama:"):
                 paths[label] = llama_quantize(paths["f16"], os.path.join(d, f"llama_{q}.gguf"), q, args.threads)
             nll, top1 = llama_scores(paths[label], chunks, args.ctx, args.threads)
-            results[label] = r = {**summarize(nll, top1, ref_nll, ref_top1), "bytes": os.path.getsize(paths[label]),
+            results[label] = r = {**summarize(nll, top1, ref_nll, ref_top1, n), "bytes": os.path.getsize(paths[label]),
                                   "bits_per_weight": 8 * os.path.getsize(paths[label]) / params,
                                   "seconds": round(time.time() - t)}
-            print(f"{label:>12}: {r['bytes'] / 1e9:.2f}GB | ppl {r['ppl']:.3f} ({r['ppl_change_pct']:+.2f}%) | "
+            ci = r.get("ppl_change_pct_ci95")
+            ci = f", 95% {ci[0]:+.2f}~{ci[1]:+.2f}" if ci else ""
+            print(f"{label:>12}: {r['bytes'] / 1e9:.2f}GB | ppl {r['ppl']:.3f} ({r['ppl_change_pct']:+.2f}%{ci}) | "
                   f"토큰별 손실 차이 {r['mean_abs_nll_diff']:.4f} | 1순위 일치 {r['top1_agreement'] * 100:.1f}%",
                   flush=True)
             if label in check:  # 같은 양자화 가중치의 PyTorch 결과, 그리고 llama.cpp가 그것과 얼마나 같은가
-                r["torch_dequant"] = summarize(*check[label], ref_nll, ref_top1)
+                r["torch_dequant"] = summarize(*check[label], ref_nll, ref_top1, n)
                 r["vs_torch_dequant"] = {"mean_abs_nll_diff": float(np.abs(nll - check[label][0]).mean()),
                                          "top1_agreement": float((top1 == check[label][1]).mean())}
                 print(f"{'':>12}  PyTorch에 같은 가중치: ppl {r['torch_dequant']['ppl_change_pct']:+.2f}% | "
                       f"llama.cpp와 토큰별 손실 차이 {r['vs_torch_dequant']['mean_abs_nll_diff']:.4f} · "
                       f"1순위 일치 {r['vs_torch_dequant']['top1_agreement'] * 100:.1f}%", flush=True)
+            save()
             if label != "f16" or not args.llama_types:  # F16은 llama.cpp 양자화의 원본으로 남겨 둔다
                 os.remove(paths[label])
 
     if args.out:
-        with open(args.out, "w", encoding="utf-8") as f:
-            json.dump({"model": name, "params": params, "ctx": args.ctx, "chunks": len(chunks),
-                       "text": "FineWeb-2 ko test", "results": results}, f, ensure_ascii=False, indent=1)
         print(f"저장: {args.out}")
 
 

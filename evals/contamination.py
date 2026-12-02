@@ -141,6 +141,15 @@ def follows(option: str, win: str) -> bool:
 # (정답, 보기들)이 있으면 선다형 — 줄기 뒤에 정답이 이어 나와야 오염이다.
 
 
+def haerae_fields(question: str) -> list[str]:
+    """HAE-RAE 질문은 1,538개 중 623개가 "질문 ### 참고:지문" 형태이고, 98개는 지문 자리에 문자열
+    "nan"이 들어 있다. 통째로 한 필드로 두면 8-gram이 "참고"·"nan"을 가로질러 — 학습 데이터에
+    그대로 베껴져 있어도 그런 키는 나올 수 없다 — 짧은 질문은 키가 하나도 맞지 않았다.
+    질문과 지문을 따로 키로 만들고, 머리글과 nan은 버린다."""
+    parts = re.split(r"#+\s*참고\s*:", question)
+    return [p.strip() for p in parts if p.strip() and p.strip().lower() not in ("nan", "none")]
+
+
 def copa_forms(row) -> list[list[str]]:
     """COPA 문항이 텍스트에 나올 수 있는 표기들. 전제·답은 대개 2~4어절이라 따로는 검사할 수
     없고, 이어 쓴 문장으로만 잡힌다. 첫 표기는 eval.format_copa가 만드는 채점 문맥과 같다."""
@@ -175,7 +184,7 @@ def iter_evals(names):
                     keys = [k for k in "abcde" if isinstance(r.get(k), str)
                             and r[k].strip() not in ("", "None", "nan")]
                     ans = str(r["answer"]).strip().lower()
-                    yield (name, f"haerae/{cat}/{i}", r["question"],
+                    yield (name, f"haerae/{cat}/{i}", [haerae_fields(r["question"])],
                            (r[ans] if ans in keys else "", [r[k] for k in keys]))
         elif name in ("copa", "boolq", "hellaswag"):
             for i, r in enumerate(load_dataset("skt/kobest_v1", name, split="test")):
@@ -230,10 +239,33 @@ def _parts(name):
     return TRAIN_SOURCES[name]
 
 
-def iter_train(names, jsonl_paths=(), limit=None):
-    from datasets import load_dataset
+ROW_FIELDS = ("messages", "prompt", "instruction", "input", "chosen", "rejected", "output", "text")
 
+
+def row_text(row) -> str:
+    """JSONL 한 행의 텍스트 — SFT(messages, instruction/input/output)와 DPO(prompt/messages + chosen/
+    rejected, 문자열이든 대화 목록이든) 형식을 모두 읽는다. 예전엔 DPO 행이 빈 문자열이 돼 이 저장소의
+    선호도 데이터는 언제나 '오염 0'으로 나왔고, content가 null인 메시지 하나에 TypeError로 멈췄다."""
+    parts = []
+
+    def add(v):
+        if isinstance(v, str):
+            parts.append(v)
+        elif isinstance(v, dict):
+            add(v.get("content"))
+        elif isinstance(v, list):
+            for x in v:
+                add(x)
+
+    for k in ROW_FIELDS:
+        add(row.get(k))
+    return " ".join(parts)
+
+
+def iter_train(names, jsonl_paths=(), limit=None):
     for name in names:
+        from datasets import load_dataset  # --train-jsonl만 줄 때는 datasets가 없어도 된다
+
         for ds_name, cfg, fields in _parts(name):
             if isinstance(cfg, list):  # parquet 파일을 직접 읽는다 (웹)
                 src = "HuggingFaceFW/fineweb-2/kor_Hang/" + cfg[0].rsplit("/", 1)[1].removesuffix(".parquet")
@@ -250,12 +282,7 @@ def iter_train(names, jsonl_paths=(), limit=None):
             for i, line in enumerate(f):
                 if limit and i >= limit:
                     break
-                r = json.loads(line)
-                if "messages" in r:
-                    text = " ".join(m.get("content", "") for m in r["messages"])
-                else:
-                    text = " ".join(str(r.get(k) or "") for k in ("instruction", "input", "output", "text"))
-                yield path, i, text
+                yield path, i, row_text(json.loads(line))
 
 
 # ---------------- 색인 ----------------

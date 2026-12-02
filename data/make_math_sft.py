@@ -65,22 +65,42 @@ def J(n: int, pair: str) -> str:
 
 # ---------------- 문제 · 풀이 ----------------
 
+def _places(n: int) -> list[int]:
+    """486 → [400, 80, 6] (자리마다, 높은 자리부터)."""
+    digits = str(n)
+    return [int(d) * 10 ** (len(digits) - 1 - i) for i, d in enumerate(digits)]
+
+
 def _split_tens(n: int) -> tuple[int, int]:
     return n - n % 10, n % 10
 
 
 def solve_add(a, b):
+    """자리별로 더한 뒤 합친다: 486 + 357 = (400 + 300) + (80 + 50) + (6 + 7) = 700 + 130 + 13 = 843.
+    예전엔 (480 + 350) + (6 + 7)이라 세 자리 덧셈의 어려운 부분(480 + 350)이 한 걸음에 남아 있었다."""
     if a < 10 or b < 10:
         return f"{a} + {b} = {a + b}"
-    (at, ao), (bt, bo) = _split_tens(a), _split_tens(b)
-    return f"{a} + {b} = ({at} + {bt}) + ({ao} + {bo}) = {at + bt} + {ao + bo} = {a + b}"
+    pa, pb = _places(a), _places(b)
+    width = max(len(pa), len(pb))
+    pa, pb = [0] * (width - len(pa)) + pa, [0] * (width - len(pb)) + pb
+    groups = [(x, y) for x, y in zip(pa, pb) if x or y]
+    if len(groups) == 1 or not any(x and y for x, y in groups):  # 40 + 30, 100 + 57: 풀어 쓸 게 없다
+        return f"{a} + {b} = {a + b}"
+    terms = " + ".join(f"({x} + {y})" if x and y else str(x or y) for x, y in groups)
+    sums = " + ".join(str(x + y) for x, y in groups)
+    return f"{a} + {b} = {terms} = {sums} = {a + b}"
 
 
 def solve_sub(a, b):
-    if b < 10:
+    """빼는 수를 자리별로 하나씩 뺀다: 847 - 258 = 847 - 200 - 50 - 8 = 647 - 50 - 8 = 597 - 8 = 589."""
+    parts = [p for p in _places(b) if p]
+    if b < 10 or len(parts) == 1:
         return f"{a} - {b} = {a - b}"
-    bt, bo = _split_tens(b)
-    return f"{a} - {b} = {a} - {bt} - {bo} = {a - bt} - {bo} = {a - b}"
+    steps, cur = [f"{a} - " + " - ".join(map(str, parts))], a
+    for i, p in enumerate(parts[:-1]):
+        cur -= p
+        steps.append(f"{cur} - " + " - ".join(map(str, parts[i + 1 :])))
+    return f"{a} - {b} = " + " = ".join(steps) + f" = {a - b}"
 
 
 def solve_mul(a, b):

@@ -22,7 +22,8 @@ import json
 import os
 import time
 import unicodedata
-from multiprocessing import Pool
+from collections import deque
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 
@@ -104,6 +105,45 @@ def load_dataset(name, config, split, streaming):
     return _load(name, config, split=split, streaming=streaming)
 
 
+def _apply_chunk(fn_and_jobs):
+    fn, jobs = fn_and_jobs
+    return [fn(j) for j in jobs]
+
+
+def ordered_map(fn, jobs, workers, initializer=None, initargs=(), chunk=16, ahead=4):
+    """워커 프로세스로 fn(job)을 계산해 입력 순서대로 내놓는다 (Pool.imap 대신).
+
+    Pool.imap은 워커 초기화가 실패하면(토크나이저 경로 오타 등) 워커를 끝없이 다시 띄우며 멈춰 있고,
+    워커가 죽으면(OOM 킬러) 그 몫을 잃은 채 영원히 기다렸다 — --overwrite면 이전 shard는 이미 지운 뒤였다.
+    ProcessPoolExecutor는 이때 BrokenProcessPool을 낸다. 미리 보내 두는 양은 workers × ahead 묶음으로
+    제한한다 (Executor.map은 입력 전체를 먼저 제출해, 끝없는 스트림에선 메모리가 바닥난다).
+    """
+    it = iter(jobs)
+    with ProcessPoolExecutor(workers, initializer=initializer, initargs=initargs) as ex:
+        pending = deque()
+
+        def submit():
+            batch = [j for _, j in zip(range(chunk), it)]
+            if batch:
+                pending.append(ex.submit(_apply_chunk, (fn, batch)))
+            return bool(batch)
+
+        while len(pending) < workers * ahead and submit():
+            pass
+        while pending:
+            yield from pending.popleft().result()
+            submit()
+
+
+def preflight(tokenizer_path):
+    """워커를 띄우고 이전 shard를 지우기 전에 토크나이저를 읽어 본다 — 경로가 틀리면 바로 멈춘다.
+    shard는 uint16이라 vocab이 65,536을 넘으면 id가 조용히 깨진다."""
+    tok = ByteBPETokenizer.load(tokenizer_path)
+    if tok.vocab_size > 1 << 16:
+        raise SystemExit(f"vocab {tok.vocab_size}은 uint16 shard에 담을 수 없습니다 (최대 65,536)")
+    return tok
+
+
 def clear_old_shards(out_dir, overwrite):
     """이전 실행의 shard가 남아 있으면 멈춘다. 로더는 폴더의 *.bin을 전부 읽으므로, 이번 실행이
     더 적은 shard를 만들면 예전 shard의 꼬리가 그대로 학습에 섞인다. --overwrite면 지운다."""
@@ -137,6 +177,7 @@ def main():
 
 
 def run(args):
+    preflight(args.tokenizer)
     os.makedirs(args.out_dir, exist_ok=True)
     clear_old_shards(args.out_dir, args.overwrite)
     target = int(args.tokens)
@@ -176,38 +217,37 @@ def run(args):
                 n_docs += 1
                 yield s, text
 
-    with Pool(args.workers, initializer=_init_worker, initargs=(args.tokenizer,)) as pool:
-        # imap의 순서 보존을 이용해 (소스, 결과)를 짝지어 예산을 갱신한다
-        pending_sources = []
+    # 순서 보존을 이용해 (소스, 결과)를 짝지어 예산을 갱신한다
+    pending_sources = []
 
-        def jobs():
-            for s, text in doc_stream():
-                pending_sources.append(s)
-                yield (text, s["korean"], args.val_ratio)
+    def jobs():
+        for s, text in doc_stream():
+            pending_sources.append(s)
+            yield (text, s["korean"], args.val_ratio)
 
-        for keys, ids, val in pool.imap(_process_doc, jobs(), chunksize=16):
-            s = pending_sources.pop(0)
-            if keys is None:
-                n_filtered += 1
-                continue
-            if deduper.check_keys(keys):
-                n_dup += 1
-                continue
-            s["got"] += len(ids)
-            s["docs"] += 1
-            # 문서 단위로 train/val 분리 — 해시로 고르므로 다른 스크립트·반복에서도 같은 쪽
-            if val:
-                val_w.add(ids)
-            else:
-                train_w.add(ids)
-            if (train_w.total + val_w.total) % 10_000_000 < len(ids):
-                done = train_w.total + val_w.total
-                elapsed = time.time() - t_start
-                rate = done / elapsed
-                eta = (target - done) / rate / 3600
-                print(f"진행: {done/1e6:.0f}M / {target/1e6:.0f}M tokens "
-                      f"(문서 {n_docs}, 필터 {n_filtered}, 중복 {n_dup}) "
-                      f"| {rate/1e6:.2f}M tok/s | 남은 시간 ~{eta:.1f}시간", flush=True)
+    for keys, ids, val in ordered_map(_process_doc, jobs(), args.workers, _init_worker, (args.tokenizer,)):
+        s = pending_sources.pop(0)
+        if keys is None:
+            n_filtered += 1
+            continue
+        if deduper.check_keys(keys):
+            n_dup += 1
+            continue
+        s["got"] += len(ids)
+        s["docs"] += 1
+        # 문서 단위로 train/val 분리 — 해시로 고르므로 다른 스크립트·반복에서도 같은 쪽
+        if val:
+            val_w.add(ids)
+        else:
+            train_w.add(ids)
+        if (train_w.total + val_w.total) % 10_000_000 < len(ids):
+            done = train_w.total + val_w.total
+            elapsed = time.time() - t_start
+            rate = done / elapsed
+            eta = (target - done) / rate / 3600
+            print(f"진행: {done/1e6:.0f}M / {target/1e6:.0f}M tokens "
+                  f"(문서 {n_docs}, 필터 {n_filtered}, 중복 {n_dup}) "
+                  f"| {rate/1e6:.2f}M tok/s | 남은 시간 ~{eta:.1f}시간", flush=True)
 
     train_w.close()
     val_w.close()

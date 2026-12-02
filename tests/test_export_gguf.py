@@ -474,6 +474,40 @@ def test_quant_quality_helpers():
     assert same["ppl_change_pct"] == 0 and same["top1_agreement"] == 1.0 and same["tokens"] == 2
 
 
+
+def test_quant_quality_ppl_change_ci():
+    """묶음 단위 짝지은 부트스트랩: 점추정을 감싸고, 차이가 일정하면 구간이 그 값 하나로 좁혀진다."""
+    from evals.quant_quality import ppl_change_ci, summarize
+
+    rng = np.random.default_rng(0)
+    ref = rng.gamma(2.0, 1.0, (40, 31)).ravel()
+    noisy = ref + rng.normal(0.02, 0.2, ref.size)
+    r = summarize(noisy, np.zeros(ref.size), ref, np.zeros(ref.size), n_chunks=40)
+    lo, hi = r["ppl_change_pct_ci95"]
+    assert lo < r["ppl_change_pct"] < hi and 0 < lo  # 평균 +0.02 nat이면 0을 걸치지 않는다
+    lo, hi = ppl_change_ci(ref + 0.01, ref, 40)
+    assert abs(lo - hi) < 1e-9 and abs(lo - 100 * (np.exp(0.01) - 1)) < 1e-9
+    assert "ppl_change_pct_ci95" not in summarize(ref, np.zeros(ref.size), ref, np.zeros(ref.size))
+
+
+def test_quant_quality_rejects_unknown_llama_type_before_measuring(monkeypatch, tmp_path):
+    """예전엔 모델을 읽고 기준 · F16 · Q8_0 · Q4_0을 다 잰 뒤에야 AttributeError로 죽었고 결과도 남지 않았다."""
+    import types
+
+    from evals import quant_quality
+
+    fake = types.ModuleType("llama_cpp")
+    fake.LLAMA_FTYPE_MOSTLY_Q4_K_M = 15
+    fake.LLAMA_FTYPE_MOSTLY_Q6_K = 18
+    monkeypatch.setitem(sys.modules, "llama_cpp", fake)
+    quant_quality.check_llama_types(["q4_k_m", "Q6_K"])
+    monkeypatch.setattr(quant_quality, "load_hf_model", lambda *a, **k: pytest.fail("측정을 시작했다"))
+    monkeypatch.setattr(sys, "argv", ["quant_quality", "--llama-types", "q4_k_m", "q4_km",
+                                      "--out", str(tmp_path / "q.json")])
+    with pytest.raises(SystemExit, match="q4_km"):
+        quant_quality.main()
+
+
 def test_quant_quality_cli_on_tiny_checkpoint(llama_cpp, tmp_path, real_tok, monkeypatch):
     """--ckpt 경로를 끝까지: PyTorch fp32 기준과 llama.cpp로 읽은 F16 · Q8_0 · Q4_0을 같은 토큰으로 잰다.
     F16은 기준과 사실상 같고, 비트를 줄일수록 기준에서 멀어진다."""
@@ -508,6 +542,8 @@ def test_quant_quality_cli_on_tiny_checkpoint(llama_cpp, tmp_path, real_tok, mon
     assert res["f16"]["mean_abs_nll_diff"] < res["q8_0"]["mean_abs_nll_diff"] < res["q4_0"]["mean_abs_nll_diff"]
     assert res["f16"]["top1_agreement"] > 0.9 and abs(res["f16"]["ppl_change_pct"]) < 1.0
     assert res["q4_0"]["bytes"] < res["q8_0"]["bytes"] < res["f16"]["bytes"]
+    lo, hi = res["q4_0"]["ppl_change_pct_ci95"]
+    assert lo <= res["q4_0"]["ppl_change_pct"] <= hi
 
 
 def test_bench_infer_with_gguf(llama_cpp, tmp_path):
