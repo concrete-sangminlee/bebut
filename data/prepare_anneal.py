@@ -21,14 +21,13 @@ import os
 import time
 import unicodedata
 from collections import Counter
-from multiprocessing import Pool
 
 
 from chat import render
 from tokenizer.bpe import ByteBPETokenizer
 
 from .clean import VAL_FRACTION, MinHashDeduper, is_val, keep_document
-from .prepare import SHARD_TOKENS, ShardWriter, clear_old_shards
+from .prepare import SHARD_TOKENS, ShardWriter, clear_old_shards, ordered_map, preflight
 from .quality import QualityClassifier
 
 # maywell/korean_textbooks 중 실제로 데이터가 있는 구성만.
@@ -161,6 +160,8 @@ def run(args):
     채택된 문서만 다시 넣는다. 예전에는 2회차 문서가 1회차와 '중복'으로 전부 버려져 반복이
     무효였다(나무위키 2회 반복 → 1회분 540M만 남음).
     """
+    preflight(args.tokenizer)
+    QualityClassifier.load(args.quality)  # 경로가 틀리면 워커를 띄우기 전에, 이전 shard를 지우기 전에 멈춘다
     os.makedirs(args.out_dir, exist_ok=True)
     clear_old_shards(args.out_dir, args.overwrite)
     target = int(args.tokens)
@@ -201,49 +202,48 @@ def run(args):
                 n_docs += 1
                 yield s, pass_idx, job
 
-    with Pool(args.workers, initializer=_init_worker,
-              initargs=(args.tokenizer, args.quality)) as pool:
-        pending = []
+    pending = []
 
-        def payloads():
-            for s, pass_idx, job in jobs():
-                pending.append((s, pass_idx))
-                yield (*job, args.val_ratio)
+    def payloads():
+        for s, pass_idx, job in jobs():
+            pending.append((s, pass_idx))
+            yield (*job, args.val_ratio)
 
-        for keys, ids, val in pool.imap(_process, payloads(), chunksize=8):
-            s, pass_idx = pending.pop(0)
-            if keys is None:
-                n_filtered += 1
-                continue
-            if val and pass_idx > 0:  # val 문서는 1회차에 한 번만 val로
-                s["val_skipped"] += 1
-                continue
-            if keys:  # keys가 비면 dedup 대상이 아니다
-                sig = b"".join(keys)
-                if pass_idx == 0:
-                    if deduper.check_keys(keys):
-                        n_dup += 1
-                        continue
-                    if s["repeat"] > 1:
-                        s["kept_once"][sig] += 1
-                else:  # 2회차부터는 1회차에 채택된 문서만, 채택된 횟수까지만 (정확한 사본은 서명이 같다)
-                    if s["this_pass"][0] != pass_idx:
-                        s["this_pass"] = (pass_idx, Counter())
-                    used = s["this_pass"][1]
-                    if used[sig] >= s["kept_once"][sig]:
-                        n_dup += 1
-                        continue
-                    used[sig] += 1
-            s["got"] += len(ids)
-            s["kept"] += 1
-            (val_w if val else train_w).add(ids)
-            done = train_w.total + val_w.total
-            if done % 10_000_000 < len(ids):
-                rate = done / (time.time() - t_start)
-                print(f"진행: {done/1e6:.0f}M / {target/1e6:.0f}M tokens "
-                      f"(문서 {n_docs}, 필터 {n_filtered}, 중복 {n_dup}) "
-                      f"| {rate/1e6:.2f}M tok/s | 남은 시간 ~{(target-done)/rate/3600:.1f}시간",
-                      flush=True)
+    for keys, ids, val in ordered_map(_process, payloads(), args.workers, _init_worker,
+                                      (args.tokenizer, args.quality), chunk=8):
+        s, pass_idx = pending.pop(0)
+        if keys is None:
+            n_filtered += 1
+            continue
+        if val and pass_idx > 0:  # val 문서는 1회차에 한 번만 val로
+            s["val_skipped"] += 1
+            continue
+        if keys:  # keys가 비면 dedup 대상이 아니다
+            sig = b"".join(keys)
+            if pass_idx == 0:
+                if deduper.check_keys(keys):
+                    n_dup += 1
+                    continue
+                if s["repeat"] > 1:
+                    s["kept_once"][sig] += 1
+            else:  # 2회차부터는 1회차에 채택된 문서만, 채택된 횟수까지만 (정확한 사본은 서명이 같다)
+                if s["this_pass"][0] != pass_idx:
+                    s["this_pass"] = (pass_idx, Counter())
+                used = s["this_pass"][1]
+                if used[sig] >= s["kept_once"][sig]:
+                    n_dup += 1
+                    continue
+                used[sig] += 1
+        s["got"] += len(ids)
+        s["kept"] += 1
+        (val_w if val else train_w).add(ids)
+        done = train_w.total + val_w.total
+        if done % 10_000_000 < len(ids):
+            rate = done / (time.time() - t_start)
+            print(f"진행: {done/1e6:.0f}M / {target/1e6:.0f}M tokens "
+                  f"(문서 {n_docs}, 필터 {n_filtered}, 중복 {n_dup}) "
+                  f"| {rate/1e6:.2f}M tok/s | 남은 시간 ~{(target-done)/rate/3600:.1f}시간",
+                  flush=True)
 
     train_w.close()
     val_w.close()

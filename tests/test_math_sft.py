@@ -120,3 +120,35 @@ def test_rescore_reproduces_committed_results():
     for r in saved.values():
         again = rescore({"answers": [dict(a) for a in r["answers"]]}, qs, ex)
         assert again["heldout_acc"] == r["heldout_acc"] and again["excluded"] == 1
+
+
+def test_add_sub_steps_work_one_place_at_a_time():
+    """세 자리 덧셈 풀이가 예전엔 (480 + 350) + (6 + 7)이라 어려운 부분이 한 걸음에 남았고, 뺄셈은
+    847 - 250 - 8이었다. 이제 각 단계는 자리 하나(0이 아닌 숫자 하나)짜리 수만 더하고 뺀다."""
+    from data.make_math_sft import solve_add, solve_sub
+
+    assert solve_add(486, 357) == "486 + 357 = (400 + 300) + (80 + 50) + (6 + 7) = 700 + 130 + 13 = 843"
+    assert solve_sub(847, 258) == "847 - 258 = 847 - 200 - 50 - 8 = 647 - 50 - 8 = 597 - 8 = 589"
+    assert solve_add(40, 30) == "40 + 30 = 70" and solve_add(100, 57) == "100 + 57 = 157"
+
+    def one_place(n):
+        return sum(d != "0" for d in str(n)) <= 1
+
+    train, _ = generate(3000, 0, seed=2)
+    seen = {"add": 0, "sub": 0}
+    for row in train:
+        m = row["meta"]
+        if m["word"] or m["op"] not in seen:
+            continue
+        work = row["messages"][1]["content"].split("\n")[0]
+        steps = work.split(" = ")
+        if len(steps) <= 2:
+            continue
+        seen[m["op"]] += 1
+        if m["op"] == "add":
+            terms = re.findall(r"\d+", steps[1])
+            assert all(one_place(int(t)) for t in terms), work
+        else:
+            for step in steps[1:-1]:
+                assert all(one_place(int(t)) for t in re.findall(r"\d+", step)[1:]), work
+    assert seen["add"] > 100 and seen["sub"] > 100

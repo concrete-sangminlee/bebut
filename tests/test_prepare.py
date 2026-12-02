@@ -8,6 +8,8 @@ instruction 반복, 같은 데이터셋 재독), 바닥난 소스가 아무 말 
 import json
 import os
 import random
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -16,6 +18,7 @@ import pytest
 import data.prepare as P
 import data.prepare_anneal as A
 from data.clean import is_val, repetition_ratio
+from tests import _pool_helpers as H
 from tokenizer.bpe import ByteBPETokenizer
 
 TOK = "tokenizer/tokenizer.json"
@@ -138,3 +141,40 @@ def test_nfd_document_is_kept_and_encoded_like_nfc(tok):
     keys, ids, _ = P._process_doc((unicodedata.normalize("NFD", doc), True, 0.0))
     keys2, ids2, _ = P._process_doc((doc, True, 0.0))
     assert ids is not None and ids == ids2 and keys == keys2  # 예전엔 한글 비율 0으로 버려졌다
+
+
+def test_ordered_map_keeps_order_and_reads_ahead_boundedly():
+    consumed = []
+
+    def jobs():
+        for i in range(1000):
+            consumed.append(i)
+            yield i
+
+    it = P.ordered_map(H.square, jobs(), workers=2, chunk=4, ahead=2)
+    assert next(it) == 0
+    assert len(consumed) <= 2 * 2 * 4 + 4  # 입력을 통째로 미리 읽어 메모리에 쌓지 않는다
+    assert [0] + list(it) == [i * i for i in range(1000)]
+
+
+@pytest.mark.parametrize("case", ["die", "init"])
+def test_ordered_map_fails_instead_of_hanging(case):
+    """예전 multiprocessing.Pool은 워커가 죽으면(OOM 등) 그 작업의 결과를 영원히 기다렸다 — 밤새 멈춘
+    채로 아무 출력도 없었다. 이제는 예외로 끝난다. 회귀하면 멈추므로 별도 프로세스 + 시한으로 돌린다."""
+    call = ("P.ordered_map(H.die_on_three, range(10), 2, chunk=1)" if case == "die" else
+            "P.ordered_map(H.square, range(10), 2, initializer=H.bad_init)")
+    code = f"import data.prepare as P\nfrom tests import _pool_helpers as H\nlist({call})"
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert r.returncode != 0
+    assert "BrokenProcessPool" in r.stderr
+
+
+def test_bad_tokenizer_stops_before_deleting_old_shards(tmp_path):
+    out = tmp_path / "data"
+    out.mkdir()
+    (out / "train_000.bin").write_bytes(b"\0\0")
+    args = SimpleNamespace(tokens=1000, tokenizer=str(tmp_path / "없음.json"), out_dir=str(out), val_ratio=0.2,
+                           workers=1, overwrite=True)
+    with pytest.raises(FileNotFoundError):
+        P.run(args)
+    assert (out / "train_000.bin").exists()  # 예전엔 지운 뒤에야 워커가 토크나이저를 못 읽고 죽었다
