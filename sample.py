@@ -13,6 +13,7 @@
 
 import argparse
 import importlib
+import os
 import pickle
 import sys
 import time
@@ -41,9 +42,11 @@ def device_type_of(device: str) -> str:
 def load_checkpoint(path):
     """체크포인트를 CPU로 읽는다.
 
-    weights_only=True(텐서·기본 자료형만 허용)로 먼저 시도한다 — 임의 코드를 실행할 수
-    있는 pickle을 피하는 안전한 방식이다. 우리 체크포인트는 전부 여기에 해당하지만,
-    예외적인 파일이면 경고 후 기존 방식으로 읽는다(직접 만든 파일만 열 것).
+    weights_only=True(텐서·기본 자료형만 허용)로 읽는다 — 임의 코드를 실행할 수 있는 pickle을
+    피한다. 이 저장소가 쓰는 체크포인트는 전부 여기에 해당한다. 예전엔 실패하면 경고 한 줄만 찍고
+    weights_only=False로 다시 읽어, 받은 .pt 파일 하나로 serve.py · eval_milestones.py(폴더의
+    step_*.pt를 자동으로 연다) 등에서 임의 코드가 실행됐다. 이제는 거절하고, 직접 만든 파일이
+    확실할 때만 BEBUT_UNSAFE_LOAD=1로 연다.
 
     mmap=True로 연다: 사전학습 체크포인트엔 옵티마이저 상태(1.2B 기준 약 10GB)가 들어 있는데,
     예전엔 그것까지 전부 메모리에 올라갔다(14GB 체크포인트 + 모델 사본 → 약 19GB, 15GB 기계에서
@@ -60,8 +63,12 @@ def load_checkpoint(path):
 
     try:
         return load(True)
-    except pickle.UnpicklingError:
-        print(f"경고: {path}를 weights_only=False로 읽습니다 (신뢰하는 파일만)", file=sys.stderr)
+    except pickle.UnpicklingError as e:
+        if os.environ.get("BEBUT_UNSAFE_LOAD") != "1":
+            raise pickle.UnpicklingError(
+                f"{path}에 텐서·기본 자료형이 아닌 객체가 있어 읽지 않습니다 — 열면 그 안의 코드가 실행될 수 "
+                f"있습니다. 직접 만든 파일이 확실하면 BEBUT_UNSAFE_LOAD=1로 다시 실행하세요. ({e})") from e
+        print(f"경고: {path}를 weights_only=False로 읽습니다 (BEBUT_UNSAFE_LOAD=1)", file=sys.stderr)
         return load(False)
 
 

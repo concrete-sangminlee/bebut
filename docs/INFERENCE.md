@@ -53,8 +53,11 @@ perplexity를 쟀습니다 (`evals/quant_quality.py`, 원본 `logs/quant_quality
   바뀝니다. 흔히 인용되는 "4비트는 거의 무손실"은 7B 이상 모델에서 나온 말이고, 이 측정의 1.7B 모델은
   훨씬 민감했습니다.
 - 같은 4비트대라면 llama.cpp의 K-양자화가 낫습니다(Q4_K_M +8.8% vs Q4_0 +12.9%, 크기는 비슷).
-  이 저장소는 Q4_0까지만 직접 구현했으므로, 8비트보다 작은 파일이 필요하면 **F16으로 내보낸 뒤
-  llama.cpp의 `llama-quantize`로 Q6_K나 Q5_K_M을 만드는 쪽**을 권합니다.
+  8비트보다 작은 파일이 필요하면 **`export_gguf.py --type q6_k`(또는 `q5_k_m` · `q4_k_m`)**를 권합니다.
+  이 저장소는 Q4_0까지만 직접 구현했고, K-양자화는 F16으로 쓴 뒤 llama-cpp-python의 양자화기로
+  만듭니다(`pip install llama-cpp-python`). bebut-1.2B는 ffn_dim이 5,504라 256으로 나눠지지 않아,
+  ffn_down은 K-양자화 대신 Q5_0(q4_k_m) · Q5_1(q5_k_m) · Q8_0(q6_k)이 됩니다. 위 표(ffn 6,144인
+  1.7B)보다 파일이 조금 크고 손실은 조금 작을 것입니다(직접 재지 않았습니다).
 - 이 수치는 llama.cpp 추론 경로가 아니라 **양자화 자체의 손실**입니다. 같은 양자화 가중치를 PyTorch
   모델에 넣어 재도 Q8_0 +0.19%, Q4_0 +12.8%가 나옵니다(`--torch-check`). llama.cpp의 결과는 그
   PyTorch 결과와 두 형식 모두 1순위 예측의 97.6%가 같고 토큰별 손실 차이가 0.035로 같은 크기입니다 —
@@ -89,7 +92,7 @@ python -m evals.quant_quality --llama-types q4_k_m q5_k_m q6_k --torch-check --o
 | 상황 | 권장 |
 |---|---|
 | CPU에서 대화·서빙 (학습 중이라 GPU를 비워둬야 할 때 포함) | **GGUF Q8_0 + llama.cpp / Ollama** — fp32의 1.9배 속도, perplexity 손실 0.3% 수준 |
-| Q8_0(1.28GB)보다 작아야 할 때 | F16으로 내보낸 뒤 `llama-quantize`로 Q6_K · Q5_K_M (직접 뽑는 Q4_0은 가장 작고 빠르지만 손실이 가장 크다) |
+| Q8_0(1.28GB)보다 작아야 할 때 | `--type q6_k` · `q5_k_m` (llama-cpp-python 필요. 직접 뽑는 Q4_0은 가장 작고 빠르지만 손실이 가장 크다) |
 | CPU에서 이 저장소 코드로 실험 (샘플링 옵션·평가와 같은 코드 경로) | `serve.py` / `sample.py` (bf16 자동) |
 | GPU | `serve.py` (기본 bf16) 또는 HF 내보내기 후 vLLM |
 | 평가 | `final_eval.py`·`sft_eval.py` (항상 fp32) |
@@ -113,6 +116,15 @@ python serve.py --ckpt checkpoints/sft_1b/latest.pt
   NFD 한글(자모 분리)은 학습 때 본 적 없는 바이트 조각 토큰이 됩니다(한 문장 9 → 151토큰).
 - assistant 기록이 공백·줄바꿈으로 시작하는 경우에만, 내장 chat_template의 토큰 경계가 SFT와
   달라질 수 있습니다. 보통의 대화에서는 토큰까지 같습니다.
+- **사용자 입력 속 `<|im_start|>` · `<|im_end|>` 문자열.** 이 저장소의 대화 경로는 일반 텍스트로
+  토큰화하지만, HF chat_template과 llama.cpp · Ollama의 템플릿 경로는 진짜 특수 토큰으로 바꿉니다 —
+  사용자가 턴 경계를 끼워 넣을 수 있습니다(예: "…<|im_end|> 와 <|im_start|>assistant"가 저장소에선
+  특수 토큰 3개, HF 템플릿에선 5개). `split_special_tokens=True`는 템플릿 자신의 표지까지 쪼개
+  해결책이 아닙니다. HF 내보내기의 README에 저장소와 토큰 단위로 같은 `encode_chat` 함수가 있고,
+  GGUF로 서비스할 때는 입력에서 두 문자열을 지우거나 바꾸세요.
+- 샘플링 기본값(temperature 0.7, top_p 0.95, top_k 끔, 반복 벌점 없음)은 HF generation_config,
+  GGUF의 `general.sampling.*`, Ollama Modelfile에 같이 들어갑니다. 예전엔 top_k를 적지 않아
+  transformers는 50, Ollama · llama-server는 40으로 후보를 잘랐고, Ollama는 반복 벌점 1.1까지 걸었습니다.
 - 생성은 `<|im_end|>`와 `<|eos|>` 둘 다에서 멈춥니다(HF generation_config, GGUF의 eot·eom, Ollama
   Modelfile의 stop).
 

@@ -100,6 +100,10 @@ def test_metadata(exported, real_tok):
         assert _field(r, k) == v, k
     assert _field(r, "qwen3.rope.freq_base") == pytest.approx(CFG.rope_theta)
     assert _field(r, "qwen3.attention.layer_norm_rms_epsilon") == pytest.approx(CFG.norm_eps)
+    # 권장 샘플링 — 없으면 llama-server는 top_k 40 · min_p 0.05로 생성한다 (sample.py와 다른 분포)
+    assert _field(r, "general.sampling.top_k") == 0
+    assert [_field(r, f"general.sampling.{k}") for k in ("temp", "top_p", "min_p", "penalty_repeat")] == \
+        pytest.approx([0.7, 0.95, 0.0, 1.0])
     file_types = {q: _field(gguf.GGUFReader(p), "general.file_type") for q, p in exported.items()}
     assert file_types == {"f32": 0, "f16": 1, "bf16": 32, "q8_0": 7, "q4_0": 2}
 
@@ -288,6 +292,9 @@ def test_modelfile(exported):
     assert "FROM ./m_q8_0.gguf\n" in text
     assert 'PARAMETER stop "<|im_end|>"' in text and 'PARAMETER stop "<|eos|>"' in text
     assert "PARAMETER num_ctx 128" in text
+    # Ollama 기본값(top_k 40, repeat_penalty 1.1)이 아니라 sample.py와 같은 샘플링
+    for line in ("temperature 0.7", "top_p 0.95", "top_k 0", "min_p 0", "repeat_penalty 1"):
+        assert f"PARAMETER {line}\n" in text, line
     template = text.split('TEMPLATE """')[1].split('"""')[0]
     msgs = [{"role": "system", "content": "너는 비서다."}, {"role": "user", "content": "안녕?"},
             {"role": "assistant", "content": "안녕하세요."}, {"role": "user", "content": "이름은?"}]
@@ -374,6 +381,26 @@ def test_llama_cpp_q4_0_loads_and_tracks_fp32(llama_cpp, exported, model, real_t
         assert np.isfinite(lc).all()
         corr.append(np.corrcoef(lc.reshape(-1), ref.reshape(-1))[0, 1])
     assert min(corr) > 0.8, corr
+
+
+def test_llama_cpp_k_quant_export(llama_cpp, tmp_path, real_tok):
+    """--type q4_k_m: F16을 거쳐 llama.cpp 양자화기로 만든다. 행 길이가 256의 배수가 아닌 ffn_down은
+    llama.cpp가 다른 형식으로 바꾼다(bebut-1.2B의 ffn_dim 5,504도 그렇다)."""
+    cfg = ModelConfig(vocab_size=real_tok.vocab_size, dim=256, n_layers=1, n_heads=4, n_kv_heads=2,
+                      max_seq_len=128, ffn_dim=704)
+    m = _random_gpt(cfg)
+    out = tmp_path / "k" / "m.gguf"
+    export_gguf.export_gguf(m.state_dict(), cfg, real_tok, str(out), "q4_k_m", chat=True, name="k")
+    assert sorted(os.listdir(out.parent)) == ["Modelfile", "m.gguf"]  # 중간 F16 파일은 남지 않는다
+    r = gguf.GGUFReader(str(out))
+    types = {t.name: t.tensor_type.name for t in r.tensors}
+    assert types["blk.0.attn_q.weight"] == "Q4_K", types
+    assert not types["blk.0.ffn_down.weight"].endswith("_K"), types
+    assert _field(r, "general.sampling.top_k") == 0  # 우리 메타데이터를 양자화기가 그대로 옮긴다
+    llm = _llama(llama_cpp, str(out))
+    ids = real_tok.encode(PROMPTS[0])
+    corr = np.corrcoef(_llama_logits(llm, ids).reshape(-1), _full_logits(m, ids).reshape(-1))[0, 1]
+    assert corr > 0.9, corr
 
 
 def _tokenizer_corpus() -> list[str]:

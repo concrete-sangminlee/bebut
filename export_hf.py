@@ -198,7 +198,12 @@ def model_config_from_hf(c: dict, max_seq_len: int | None = None):
     from model import ModelConfig
 
     hd = c.get("head_dim") or c["hidden_size"] // c["num_attention_heads"]
+    rope = c.get("rope_parameters") or c.get("rope_scaling") or {}
+    rope_type = rope.get("rope_type") or rope.get("type") or "default"
     problems = [msg for bad, msg in [
+        (c.get("model_type", "qwen3") != "qwen3", f"model_type {c.get('model_type')} (Qwen3만 읽는다)"),
+        (rope_type != "default", f"RoPE 확장 {rope_type} (이 GPT는 기본 RoPE만 — 읽으면 logits가 달라진다)"),
+        (c.get("use_sliding_window"), "슬라이딩 윈도 어텐션"),
         (hd * c["num_attention_heads"] != c["hidden_size"], f"head_dim {hd} × heads ≠ hidden_size (예: Qwen3-0.6B)"),
         (c.get("attention_bias"), "attention bias"), (not c.get("tie_word_embeddings", True), "임베딩 비공유"),
         (c.get("hidden_act", "silu") != "silu", f"활성 함수 {c.get('hidden_act')}")] if bad]
@@ -382,8 +387,39 @@ tok = AutoTokenizer.from_pretrained("<이 디렉토리>")
 model = AutoModelForCausalLM.from_pretrained("<이 디렉토리>", torch_dtype="auto")
 
 messages = [{{"role": "user", "content": "조선을 건국한 사람은 누구야?"}}]
-ids = tok.apply_chat_template(messages, add_generation_prompt=True, return_tensors="pt")
-out = model.generate(ids, max_new_tokens=128, do_sample=True, temperature=0.7, top_p=0.95)
+inputs = tok.apply_chat_template(messages, add_generation_prompt=True, return_tensors="pt", return_dict=True)
+out = model.generate(**inputs, max_new_tokens=128)  # 샘플링 설정은 generation_config.json (저장소 기본값)
+print(tok.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True))
+```
+
+사용자 입력을 그대로 받는 서비스라면 아래 함수로 인코딩하세요. 원래 저장소의 대화 경로(`chat.encode_prompt`)와
+토큰 단위로 같습니다: 내용 속 `<|im_end|>` 같은 문자열은 일반 텍스트로, 입력은 NFC로, assistant 내용은
+`assistant\n`과 따로 토큰화합니다. chat_template은 내용 속 특수 토큰 문자열을 진짜 턴 경계로 바꿉니다.
+
+```python
+import unicodedata
+
+import torch
+
+
+def encode_chat(tok, messages):
+    start, end = tok.convert_tokens_to_ids(["<|im_start|>", "<|im_end|>"])
+
+    def enc(text):
+        return tok(text, add_special_tokens=False, split_special_tokens=True)["input_ids"]
+
+    ids = []
+    for m in messages:
+        content = unicodedata.normalize("NFC", m["content"])
+        if m["role"] == "assistant":
+            ids += [start] + enc("assistant\\n") + enc(content) + [end] + enc("\\n")
+        else:
+            ids += [start] + enc(f"{{m['role']}}\\n{{content}}") + [end] + enc("\\n")
+    return ids + [start] + enc("assistant\\n")
+
+
+ids = torch.tensor([encode_chat(tok, messages)])
+out = model.generate(ids, attention_mask=torch.ones_like(ids), max_new_tokens=128)
 print(tok.decode(out[0, ids.shape[1]:], skip_special_tokens=True))
 ```
 
@@ -408,13 +444,14 @@ python convert_hf_to_gguf.py <이 디렉토리> --outfile bebut.gguf
 - 채팅 형식은 `<|im_start|>{{role}}\\n{{content}}<|im_end|>\\n`입니다(내장 chat_template).
   SFT는 user/assistant 단일 턴으로만 학습했습니다.
 - 생성은 `<|im_end|>`(대화) 또는 `<|eos|>`(문서 끝)에서 멈춥니다(generation_config.json).
-- 입력은 NFC로 정규화해서 넣으세요(`unicodedata.normalize("NFC", text)`). 원래 저장소의 대화
-  경로는 메시지를 NFC로 바꾸지만 이 토크나이저는 바이트 단위 그대로라, 맥·PDF에서 온 NFD 한글은
-  5배 넘는 바이트 조각 토큰이 됩니다(학습 때 본 적 없는 형태).
-- assistant 기록이 공백·줄바꿈으로 시작하면, 저장소(SFT)는 `assistant\n`과 내용을 따로 토큰화하지만
-  chat_template은 이어서 토큰화해 경계 토큰이 달라질 수 있습니다(보통의 대화에서는 같습니다).
-- HF 토크나이저는 입력 텍스트 안의 `<|im_start|>` 같은 문자열을 special token으로 해석합니다.
-  사용자 입력을 그대로 넣을 때는 `split_special_tokens=True`를 고려하세요.
+- chat_template을 쓸 때의 차이 (위의 `encode_chat`은 셋 다 없습니다):
+  - 입력을 NFC로 바꾸지 않습니다. 맥·PDF에서 온 NFD 한글은 5배 넘는 바이트 조각 토큰이 됩니다(학습 때
+    본 적 없는 형태).
+  - assistant 기록이 공백·줄바꿈으로 시작하면 경계 토큰이 저장소(SFT)와 달라질 수 있습니다.
+  - 내용 속 `<|im_start|>`·`<|im_end|>` 문자열을 진짜 특수 토큰으로 바꿉니다 — 사용자가 턴 경계를
+    끼워 넣을 수 있습니다. `split_special_tokens=True`는 템플릿 자신의 표지까지 쪼개서 해결책이 아닙니다.
+- GGUF(llama.cpp · Ollama)도 템플릿을 거친 프롬프트의 특수 토큰 문자열을 해석합니다. 사용자 입력에서
+  `<|im_start|>`·`<|im_end|>`를 지우거나 바꿔서 넣으세요.
 - 계산을 못 하고, 드문 사실은 그럴듯하게 지어냅니다. 한계와 평가는 저장소의
   README·docs/RESULTS.md를 보세요.
 """
@@ -458,10 +495,12 @@ def export(state_dict: dict[str, torch.Tensor], model_cfg, tokenizer: ByteBPETok
             # 대화 턴 끝과 문서 끝 둘 다에서 멈춘다
             "eos_token_id": [sp["<|im_end|>"], sp["<|eos|>"]],
             "pad_token_id": sp["<|pad|>"],
-            # sample.py 기본값과 같다
+            # sample.py 기본값과 같다. top_k를 적지 않으면 transformers가 자기 기본값 50을 쓴다
             "do_sample": True,
             "temperature": 0.7,
             "top_p": 0.95,
+            "top_k": 0,
+            "repetition_penalty": 1.0,
         })
         with open(os.path.join(out_dir, "tokenizer.json"), "w", encoding="utf-8") as f:
             json.dump(hf_tokenizer_json(tokenizer), f, ensure_ascii=False)
