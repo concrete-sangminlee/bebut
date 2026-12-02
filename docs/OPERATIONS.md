@@ -165,11 +165,24 @@ python serve.py --ckpt ... --device cpu                                   # 학�
 
 요청은 한 번에 하나씩 처리합니다(락). 요청 사이에는 KV 캐시를 재사용합니다 — 같은 대화를
 이어가는 요청은 기록 전체를 다시 보내지만, 지난 요청과 같은 앞부분은 계산하지 않습니다.
-다른 대화가 끼어들면 공통 접두부가 짧아져 그만큼 다시 계산할 뿐입니다. fp32에선 결과가 캐시
-없이 생성한 것과 같지만, bf16에선 반올림 차이로 같은 seed라도 직전 요청에 따라 드물게 답이
-달라질 수 있습니다. 평가처럼 완전한 재현이 필요하면 `--no-prefix-cache`를 쓰세요. 스트리밍 중 클라이언트가 끊으면 생성을 멈추고 락을
-놓습니다. 인증이 없으므로 기본값은 `127.0.0.1`이고, 외부에 열 때(`--host 0.0.0.0`)는
-신뢰하는 네트워크에서만 쓰세요. 기본 dtype은 CUDA와 bf16을 하드웨어로 지원하는 CPU(AVX512-BF16·AMX)에선
+캐시는 대화별로 따로 둡니다(`--cache-slots`, 기본 4 — 1.2B bf16에서 슬롯당 100MB, 처음 쓸 때 잡힘). 예전엔
+하나뿐이라, Open WebUI처럼 턴마다 제목·태그 생성 요청을 따로 보내는 클라이언트에서는 매 턴 기록 전체를
+다시 계산했습니다. 캐시를 거친 logits는 전부 다시 계산한 것과 fp32에서도 1e-7 정도 다르므로 greedy 출력은 사실상 같고, seed 샘플링은 드물게(수백 토큰에 한 번꼴) 다른 토큰을 고를 수 있습니다. bf16에선 더 자주 다릅니다. 비트 단위로 같아야 하면(평가 등) `--no-prefix-cache`로 끕니다. 스트리밍 중 클라이언트가 끊으면 생성을 멈추고 락을 놓습니다.
+
+```bash
+python serve.py --ckpt ... --host 0.0.0.0 --api-key 비밀키              # 외부에 열 때 (BEBUT_API_KEY 환경변수도 된다)
+python serve.py --ckpt ... --cors-origin http://localhost:3000           # 다른 출처의 웹 UI를 붙일 때
+```
+
+- **인증**: `--api-key`를 주면 `/v1/*`는 `Authorization: Bearer <키>`가 있어야 합니다(openai SDK의
+  `api_key`가 그대로 들어갑니다). 웹 UI는 401을 받으면 키를 한 번 묻습니다. 기본값은 `127.0.0.1`에 키 없음입니다.
+- **CORS**: 기본은 다른 출처의 브라우저 페이지에 열지 않습니다. 예전엔 `Access-Control-Allow-Origin: *`라
+  사용자가 연 아무 웹페이지나 로컬 서버로 생성하고 답을 읽을 수 있었습니다.
+- **logprobs · echo**: chat은 `logprobs` · `top_logprobs`, completions는 `logprobs` · `echo`(+ `max_tokens: 0`)와
+  토큰 id 목록 프롬프트를 받습니다 — lm-eval-harness의 `local-completions`가 쓰는 형식이라, 내보낸 HF·GGUF
+  모델과 같은 하네스로 이 서버를 채점할 수 있습니다. 값은 모델의 원래 분포(온도·필터 적용 전)입니다.
+- 지원하지 않는 요청(`n` > 1, `stop` 5개 이상, 스트리밍 중 `logprobs`)은 400으로 알립니다. 예전엔 조용히
+  무시해 결과가 그럴듯해 보였습니다. 기본 dtype은 CUDA와 bf16을 하드웨어로 지원하는 CPU(AVX512-BF16·AMX)에선
 bf16(가중치 2.4GB), 그 밖의 CPU에선 fp32입니다. 속도 실측과 권장 구성은 [INFERENCE.md](INFERENCE.md)에 있습니다.
 
 ## DPO 돌리기

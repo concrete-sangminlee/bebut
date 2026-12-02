@@ -116,6 +116,15 @@ class KVCache:
         self.pos, self.tokens, self.reused = k, self.tokens[:k], k
         return k
 
+    def common_prefix(self, tokens: list[int]) -> int:
+        """reuse(tokens)가 남길 토큰 수 — 캐시를 바꾸지 않고 (서버가 여러 슬롯 중 고를 때)."""
+        k = 0
+        for a, b in zip(self.tokens, tokens):
+            if a != b:
+                break
+            k += 1
+        return max(0, min(k, len(tokens) - 1, self.pos))
+
     def update(self, layer: int, k: torch.Tensor, v: torch.Tensor):
         """새 K·V(B, Hkv, T, hd)를 기록하고, 지금까지의 전체 K·V 뷰를 돌려준다."""
         B, H, T, hd = k.shape
@@ -197,7 +206,17 @@ class Attention(nn.Module):
             qg = q.reshape(B, self.n_kv_heads, rep, self.head_dim)
             out = F.scaled_dot_product_attention(qg, k, v.to(qg.dtype))
             out = out.reshape(B, self.n_heads, 1, self.head_dim)
+        elif x.device.type == "cpu":
+            # CPU: SDPA가 GQA를 직접 처리한다(enable_gqa) — K·V를 head 수만큼 복사하지 않는다.
+            # 결과는 repeat_interleave와 비트 단위로 같고, 1.2B 크기 attention이 30~60% 빠르다
+            if Tk == T:
+                out = F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True)
+            else:
+                out = F.scaled_dot_product_attention(q, k, v, attn_mask=causal_mask(T, Tk, x.device),
+                                                     enable_gqa=True)
         else:
+            # GPU: 학습은 FlashAttention 경로를 지킨다 (enable_gqa가 어느 커널로 가는지는 버전·장치마다
+            # 달라 여기서 재 보지 못했다)
             k_r = k.repeat_interleave(rep, dim=1)
             v_r = v.repeat_interleave(rep, dim=1)
             if Tk == T:  # 학습·프리필: 표준 causal (FlashAttention 경로)
@@ -284,8 +303,10 @@ def sample_next(logits, temperature=0.8, top_p=1.0, top_k=0, min_p=0.0, generato
     temperature <= 0이면 greedy. 필터 순서는 temperature → top-k → min-p → top-p.
     min-p: 최고 확률의 min_p배 미만인 토큰을 버린다 — 분포가 뾰족할 땐 후보를 좁히고
     평평할 땐 넓혀서, 고정 top-p보다 온도를 올렸을 때 덜 무너진다.
-    주의: HF transformers와 llama.cpp는 top-p를 min-p보다 먼저 건다. 둘을 함께 쓰면
-    내보낸 HF·GGUF 모델과 후보 집합이 다를 수 있다 (하나만 쓰면 같다).
+    다른 백엔드와의 차이 (같은 설정이라도 후보 집합이 다를 수 있다):
+    - HF transformers: temperature → top-k → top-p → min-p. top-p와 min-p를 함께 쓸 때만 다르다.
+    - llama.cpp(llama-server · Ollama · llama-cpp-python): top-k → top-p → min-p → temperature. 온도를
+      마지막에 걸어, temperature ≠ 1이면 top-p나 min-p 하나만 써도 후보 집합이 다르다(top-k만 같다).
 
     top-p는 확률이 큰 _NUCLEUS_K개만 정렬해 누적합을 본다. 그 안에서 누적 확률이 top_p를
     넘으면 그 뒤 토큰은 어차피 모두 잘리므로 전체 정렬과 결과가 같다. 넘지 못할 때(분포가
@@ -391,7 +412,7 @@ class GPT(nn.Module):
     @torch.no_grad()
     def generate_stream(self, idx, max_new_tokens, temperature=0.8, top_p=0.95, *,
                         top_k=0, min_p=0.0, repetition_penalty=1.0, stop_ids=None,
-                        generator=None, explicit=False, cache: KVCache | None = None):
+                        generator=None, explicit=False, cache: KVCache | None = None, logits_hook=None):
         """토큰을 하나씩 내놓는 생성기. 매 step (B, 1) 텐서를 yield 한다.
 
         - 모든 행이 stop_ids 중 하나를 낸 뒤 멈춘다. 먼저 끝난 행은 이후 stop_ids[0]으로
@@ -400,8 +421,10 @@ class GPT(nn.Module):
           예전 구현은 shape 오류로 죽었다.
         - cache(new_cache()로 만든 것, 배치 1)를 넘기면 지난 호출과 공통인 접두부는 다시
           계산하지 않는다. 멀티턴 대화에서 기록 전체를 매 턴 prefill하던 비용이 사라진다.
-          fp32에선 결과가 캐시 없이 생성한 것과 토큰 단위로 같다. bf16에선 디코드 중에
-          계산한 K·V와 prefill로 계산한 K·V의 반올림이 달라 드물게 다른 토큰이 나올 수 있다.
+          캐시를 거친 logits는 전부 다시 계산한 것과 fp32에서 1e-7 정도 다르다 — greedy는 사실상 같고,
+          seed 샘플링은 드물게(수백 토큰에 한 번) 다른 토큰을 고를 수 있다. bf16에선 차이가 더 크다.
+          비트 단위로 같아야 하면 캐시를 쓰지 않는다.
+        - logits_hook(logits)는 매 step 샘플링 전 원래 logits(B, V)를 받는다 (서버의 logprobs용).
         """
         B, T = idx.shape
         L = self.cfg.max_seq_len
@@ -440,6 +463,8 @@ class GPT(nn.Module):
         if track:
             cache.tokens = idx[0].tolist()
         for i in range(n_new):
+            if logits_hook is not None:
+                logits_hook(logits)
             if seen is not None:
                 logits = apply_repetition_penalty(logits, seen, repetition_penalty)
             nxt = sample_next(logits, temperature, top_p, top_k, min_p, generator)

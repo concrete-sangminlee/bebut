@@ -112,10 +112,26 @@ let controller = null;
 let conversation = 0;    // "새 대화"마다 증가 — 중지된 이전 대화의 답이 새 기록에 섞이지 않게
 let placeholder = INTRO;
 
-fetch("/v1/models").then(r => r.json()).then(d => {
-  const m = d.data[0];
-  $("model").textContent = `${m.id} · ctx ${m.context_length}`;
-}).catch(() => { $("model").textContent = "서버 연결 실패"; });
+// 서버를 --api-key로 띄웠으면 키를 한 번 묻고 이 브라우저에 기억한다 (401일 때만)
+const KEY_STORE = "bebut-api-key";
+function apiKey() { try { return localStorage.getItem(KEY_STORE) || ""; } catch (e) { return ""; } }
+function authHeaders() { const k = apiKey(); return k ? { Authorization: `Bearer ${k}` } : {}; }
+function askKey() {
+  const k = prompt("이 서버는 API 키가 필요합니다 (serve.py --api-key):");
+  if (k) { try { localStorage.setItem(KEY_STORE, k); } catch (e) { /* 저장이 막혀 있으면 이번만 */ } }
+  return k;
+}
+
+function loadModel(retry = true) {
+  fetch("/v1/models", { headers: authHeaders() }).then(r => {
+    if (r.status === 401 && retry && askKey()) return loadModel(false);
+    return r.json().then(d => {
+      const m = d.data[0];
+      $("model").textContent = `${m.id} · ctx ${m.context_length}`;
+    });
+  }).catch(() => { $("model").textContent = "서버 연결 실패"; });
+}
+loadModel();
 
 // ---------------- 저장 (localStorage가 막혀 있어도 동작) ----------------
 
@@ -444,10 +460,12 @@ async function ask() {
     stick(was);
   };
   try {
-    const res = await fetch("/v1/chat/completions", {
-      method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+    const send = () => fetch("/v1/chat/completions", {
+      method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, signal: controller.signal,
       body: JSON.stringify({ messages, stream: true, stream_options: { include_usage: true }, ...params }),
     });
+    let res = await send();
+    if (res.status === 401 && askKey()) res = await send();
     if (!res.ok) {
       let msg = res.statusText;
       try { msg = (await res.json()).error?.message || msg; } catch (e) { /* JSON이 아닌 오류 응답 */ }

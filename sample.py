@@ -146,18 +146,33 @@ def stream(model, tok, ids, args, stop_ids, out=sys.stdout, cache=None):
         gen = torch.Generator(device=device).manual_seed(args.seed)
     dec = StreamDecoder(tok)
     pieces, n = [], 0
-    for t in model.generate_stream(
-            torch.tensor([ids], device=device), args.max_tokens, args.temperature, args.top_p,
-            top_k=args.top_k, min_p=args.min_p, repetition_penalty=args.repetition_penalty,
-            stop_ids=stop_ids, generator=gen, cache=cache):
-        n += 1
-        piece = dec.push(int(t))
-        pieces.append(piece)
-        out.write(piece)
-        out.flush()
+    try:
+        for t in model.generate_stream(
+                torch.tensor([ids], device=device), args.max_tokens, args.temperature, args.top_p,
+                top_k=args.top_k, min_p=args.min_p, repetition_penalty=args.repetition_penalty,
+                stop_ids=stop_ids, generator=gen, cache=cache):
+            n += 1
+            piece = dec.push(int(t))
+            pieces.append(piece)
+            out.write(piece)
+            out.flush()
+    except KeyboardInterrupt:
+        # Ctrl+C는 지금 답만 멈춘다 — 예전엔 traceback과 함께 대화 전체(와 데운 캐시)를 잃었다. 캐시는
+        # step을 다 끝낸 뒤에만 위치를 옮기므로 중간에 끊어도 다음 턴에 그대로 쓸 수 있다
+        out.write(" (중지)")
     tail = dec.flush()
     out.write(tail + "\n")
     return "".join(pieces) + tail, n
+
+
+def prompt_ids(tok, text, max_seq_len, max_tokens):
+    """이어쓰기 프롬프트: 생성할 자리를 serve.py와 같은 규칙으로 남긴다(문맥의 절반까지는 생성에 양보).
+    예전엔 늘 L-1토큰을 남겨, 긴 프롬프트면 --max-tokens와 무관하게 한 토큰만 생성했다."""
+    ids = tok.encode(nfc(text))
+    keep = max(max_seq_len // 2, max_seq_len - max_tokens)
+    if len(ids) > keep:
+        print(f"(프롬프트 {len(ids)}토큰 중 뒤의 {keep}토큰만 씁니다)", file=sys.stderr)
+    return ids[-keep:]
 
 
 def chat_loop(model, tok, args):
@@ -171,7 +186,8 @@ def chat_loop(model, tok, args):
     while True:
         try:
             user = input("\n사용자: ").strip()
-        except EOFError:
+        except (EOFError, KeyboardInterrupt):  # 입력 중 Ctrl+C는 /exit처럼 조용히 끝낸다
+            print()
             break
         if not user or user == "/exit":
             break
@@ -220,7 +236,9 @@ def main():
     if args.chat:
         chat_loop(model, tok, args)
     else:
-        ids = tok.encode(nfc(args.prompt))[-(model.cfg.max_seq_len - 1):]
+        if not args.prompt:
+            ap.error("--prompt가 비었습니다")
+        ids = prompt_ids(tok, args.prompt, model.cfg.max_seq_len, args.max_tokens)
         print(args.prompt, end="", flush=True)
         stream(model, tok, ids, args, [tok.special_tokens["<|eos|>"]])
 
