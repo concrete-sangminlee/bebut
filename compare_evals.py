@@ -13,7 +13,7 @@
 import argparse
 import json
 
-from evals.stats import compare_results, format_comparison
+from evals.stats import adjust, compare_results, format_comparison
 
 
 def main():
@@ -32,7 +32,11 @@ def main():
     for doc, label, f in ((docs[0], args.a, args.files[0]), (docs[-1], args.b, args.files[-1])):
         if label not in doc:
             ap.error(f"{f}에 '{label}'이 없습니다 (있는 라벨: {', '.join(doc)})")
-    res = compare_results(docs[0][args.a], docs[-1][args.b], args.metric)
+    try:
+        res = compare_results(docs[0][args.a], docs[-1][args.b], args.metric)
+    except ValueError as e:
+        ap.error(str(e))
+    adjust(list(res.values()))  # 판정은 이 비교들 전체로 보정한 p (raw p도 함께 출력)
     print(f"A = {args.a}  →  B = {args.b}")
     for name, c in res.items():
         print(format_comparison(name, c))

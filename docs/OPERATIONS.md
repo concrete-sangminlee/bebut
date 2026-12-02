@@ -186,7 +186,7 @@ python dpo.py --base checkpoints/sft_1b/latest.pt --config dpo_1b --data prefs.j
   두지 않고, 학습 전에 시작 모델로 모든 쌍의 참조 로그확률을 한 번 계산해 둡니다(로그에
   `참조 로그확률 계산 N쌍`). 참조 모델을 bf16으로 따로 두면 정책과 정밀도가 달라 시작부터
   쌍마다 log-prob가 어긋나므로 이 방식을 씁니다.
-- 결과 확인은 `sft_eval.py --models DPO=checkpoints/dpo_1b/latest.pt ...`로 SFT와 같은 조건에서.
+- 결과 확인은 `sft_eval.py --models SFT=checkpoints/sft_1b/latest.pt DPO=checkpoints/dpo_1b/latest.pt --out logs/sft_eval_dpo.json`으로 SFT와 같은 조건에서 (같은 문항끼리 짝 비교가 함께 출력된다).
 
 ## 진행 상황 확인
 

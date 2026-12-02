@@ -190,7 +190,38 @@ def format_hellaswag(row):
     return row["context"] + " ", [row[f"ending_{i}"] for i in range(1, 5)], row["label"]
 
 
-FORMATTERS = {"copa": format_copa, "boolq": format_boolq, "hellaswag": format_hellaswag}
+def format_wic(row):
+    """WiC: 두 문장에서 [대괄호]로 표시한 낱말이 같은 뜻으로 쓰였나 (label 1 = 같다)."""
+    ctx = (f"문장1: {row['context_1']}\n문장2: {row['context_2']}\n"
+           f"질문: 두 문장에서 '{row['word']}'의 뜻이 같은가?\n답: ")
+    return ctx, ["아니오", "예"], row["label"]
+
+
+def format_sentineg(row):
+    """SentiNeg: 부정 표현이 섞인 짧은 리뷰의 긍부정 (label 1 = 긍정)."""
+    return f"문장: {row['sentence']}\n질문: 이 문장은 긍정인가 부정인가?\n답: ", ["부정", "긍정"], row["label"]
+
+
+# KoBEST 다섯 과제 (KoBEST 논문·polyglot-ko 모델 카드가 보고하는 전부). 예전엔 앞의 셋만 있어 공개 모델의
+# 발표 수치와 나란히 놓을 수 없었다
+FORMATTERS = {"copa": format_copa, "boolq": format_boolq, "hellaswag": format_hellaswag,
+              "wic": format_wic, "sentineg": format_sentineg}
+KOBEST_CHANCE = {"copa": 0.5, "boolq": 0.5, "hellaswag": 0.25, "wic": 0.5, "sentineg": 0.5}
+
+
+def macro_f1(gold, pred):
+    """클래스(정답 보기 번호)별 F1의 평균 — KoBEST가 보고하는 지표. 정확도와 달리 한쪽으로 쏠린 예측이
+    드러난다: 반반인 과제에서 전부 '예'라고 하면 정확도는 50%지만 macro-F1은 0.33이다."""
+    classes = sorted(set(gold) | set(pred))
+    if not classes:
+        return 0.0
+    f1 = []
+    for c in classes:
+        tp = sum(g == c and p == c for g, p in zip(gold, pred))
+        fp = sum(g != c and p == c for g, p in zip(gold, pred))
+        fn = sum(g == c and p != c for g, p in zip(gold, pred))
+        f1.append(2 * tp / (2 * tp + fp + fn) if tp + fp + fn else 0.0)
+    return sum(f1) / len(f1)
 
 
 def evaluate_choices(model, tok, fmt, train_rows, test_rows, shots, device, skip=None):
@@ -223,6 +254,7 @@ def evaluate_choices(model, tok, fmt, train_rows, test_rows, shots, device, skip
     total = excluded = degenerate = 0
     ex_correct = dict.fromkeys(names, 0)
     items = {n: [] for n in names}
+    gold, chosen = [], {n: [] for n in names}  # macro-F1용 (오염 제외·채점 불가 문항은 빼고)
     for i, row in enumerate(test_rows):
         held_out = bool(skip) and i in skip
         ctx, choices, label = fmt(row)
@@ -252,11 +284,15 @@ def evaluate_choices(model, tok, fmt, train_rows, test_rows, shots, device, skip
                 ex_correct[n] += hit
                 continue
             preds[n][p] = preds[n].get(p, 0) + 1
+            chosen[n].append(label if hit else p)  # 같은 보기가 두 번이면 뒤쪽 사본을 골라도 정답
             correct[n] += hit
+        if not held_out:
+            gold.append(label)
         excluded += held_out
         total += not held_out
     return {"n": total, **{n: correct[n] / max(1, total) for n in names},
             "ci95": {n: wilson_ci(correct[n], total) for n in names},
+            "f1": {n: macro_f1(gold, chosen[n]) for n in names},
             "preds": {n: dict(sorted(v.items())) for n, v in preds.items()},
             "truncated": stats["truncated"], "excluded": excluded, "degenerate": degenerate,
             "items": {n: "".join(v) for n, v in items.items()},
@@ -387,7 +423,7 @@ def haerae_details(model, tok, shots, device, limit=None, fmt="cloze", categorie
     return {"format": fmt, "shots": shots, **_aggregate(per)}
 
 
-BENCHMARKS = ("copa", "boolq", "hellaswag", "kmmlu", "haerae")
+BENCHMARKS = ("copa", "boolq", "hellaswag", "wic", "sentineg", "kmmlu", "haerae")
 
 
 def benchmark_details(model, tok, name, shots, device, limit=None, fmt="cloze", exclude=None):
@@ -415,7 +451,7 @@ def run_benchmarks(model, tok, names, device, kobest_shots=2, shots=5, fmt="cloz
         line = (f"  {name:<10} calib {r['acc_calib']*100:5.1f}% | raw {r['acc']*100:5.1f}% "
                 f"| len {r['acc_len']*100:5.1f}% (n={r['n']}")
         if name in FORMATTERS:
-            line += f") 예측분포 {r['preds']['acc_calib']}"
+            line += f") macro-F1 {r['f1']['acc_calib']:.3f} | 예측분포 {r['preds']['acc_calib']}"
         else:
             line += f", {r['format']} {r['shots']}-shot) 과목 평균 calib {r['macro_acc_calib']*100:5.1f}%"
         if r["truncated"]:
@@ -500,12 +536,12 @@ def main():
     args.kobest = args.kobest or (args.bench if args.bench in FORMATTERS else None)
     if args.kobest:
         r = kobest_details(model, tok, args.kobest, args.shots, device, args.limit, exclude)
-        chance = {"copa": 0.5, "boolq": 0.5, "hellaswag": 0.25}[args.kobest]
+        chance = KOBEST_CHANCE[args.kobest]
         print(f"KOBEST {args.kobest} ({args.shots}-shot, n={r['n']}, 오염 제외 {r['excluded']}, "
               f"무작위 기준 {chance*100:.0f}%)")
         # 한쪽으로 쏠려 있으면 정확도가 라벨 분포를 반영할 뿐 성능이 아니다
         for name in ("acc_calib", "acc", "acc_len"):
-            print(f"  {name:<9} {r[name]*100:5.1f}%  예측 분포 {r['preds'][name]}")
+            print(f"  {name:<9} {r[name]*100:5.1f}%  macro-F1 {r['f1'][name]:.3f}  예측 분포 {r['preds'][name]}")
 
 
 if __name__ == "__main__":

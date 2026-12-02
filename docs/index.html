@@ -263,13 +263,13 @@
       <div class="table-scroll">
         <table>
           <tr><th></th><th>대화 정답률</th><th>스스로 멈춤</th><th>반복 루프</th><th>COPA †</th><th>HellaSwag †</th></tr>
-          <tr><td>베이스</td><td>66.7%</td><td>92%</td><td>11%</td><td>67.1%</td><td>40.0%</td></tr>
-          <tr><td>SFT 에폭0</td><td>63.3%</td><td>100%</td><td>3%</td><td>66.9%</td><td>40.8%</td></tr>
-          <tr><td><strong>SFT 최종</strong></td><td><strong>70.0%</strong></td><td>97%</td><td>8%</td><td>66.4%</td><td>40.8%</td></tr>
+          <tr><td>베이스</td><td>66.7%</td><td>92%</td><td>3%</td><td>67.1%</td><td>40.0%</td></tr>
+          <tr><td>SFT 에폭0</td><td>63.3%</td><td>100%</td><td>0%</td><td>66.9%</td><td>40.8%</td></tr>
+          <tr><td><strong>SFT 최종</strong></td><td><strong>70.0%</strong></td><td>97%</td><td>3%</td><td>66.4%</td><td>40.8%</td></tr>
         </table>
       </div>
       <p style="color:var(--text-dim); font-size:14px;">
-        대화 평가는 30~36문항이라 이 표의 SFT 전후 차이(정답률 1문항, 멈춤·반복 1~3문항)는 같은 문항 짝 비교에서
+        대화 평가는 30~36문항이라 이 표의 SFT 전후 차이(정답률 1문항, 멈춤 1~3문항, 반복 루프 0~1문항)는 같은 문항 짝 비교에서
         모두 잡음과 구분되지 않습니다(p=0.25~1.0) — 방향만 읽을 수 있습니다.
         다른 모델과는 같은 한국어 웹 글의 bits-per-byte로 비교합니다: 공개 모델 기준값은 42dot-PLM-1.3B 0.692 ·
         Qwen2.5-1.5B 0.937 · Polyglot-ko-1.3B 0.957이고, bebut은 같은 글로 서버에서 재야 합니다.
@@ -363,7 +363,7 @@ python dpo.py --base checkpoints/sft_1b/latest.pt --config dpo_1b --data prefs.j
         </li>
         <li>
           <strong>평가</strong>
-          perplexity, KOBEST(비조건부 정규화 + 예측 쏠림 감지), 오염 검사
+          perplexity, KoBEST 다섯 과제(비조건부 정규화 + macro-F1로 예측 쏠림 감지), 오염 검사
           — <code>eval.py</code>, <code>evals/</code>
         </li>
       </ul>

@@ -117,8 +117,9 @@ def test_real_datasets_smoke(real_tok):
     assert r["n"] == 4
     r = ev.haerae_details(model, real_tok, 2, "cpu", limit=2)
     assert len(r["by_config"]) == 6
-    for task in ("copa", "boolq", "hellaswag"):
-        assert ev.kobest_details(model, real_tok, task, 2, "cpu", limit=2)["n"] == 2
+    for task in ev.FORMATTERS:  # KoBEST 다섯 과제 전부 (실제 스키마·라벨)
+        r = ev.kobest_details(model, real_tok, task, 2, "cpu", limit=2)
+        assert r["n"] == 2 and 0 <= r["f1"]["acc_calib"] <= 1
 
 
 def test_exclude_ids_skip_contaminated_items(monkeypatch, tiny_tok):
