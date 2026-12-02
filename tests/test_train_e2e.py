@@ -26,7 +26,11 @@ def run_train(*args, cwd):
 
 @pytest.fixture(scope="module")
 def workspace(tmp_path_factory, tiny_tok):
-    d = tmp_path_factory.mktemp("train")
+    return make_workspace(tmp_path_factory.mktemp("train"), tiny_tok)
+
+
+def make_workspace(d, tiny_tok):
+    """토크나이저 + 분포가 다른 두 데이터(web, anneal)의 train/val shard."""
     tok_path = d / "tok.json"
     tiny_tok.save(str(tok_path))
     rng = np.random.default_rng(0)
@@ -111,7 +115,8 @@ def test_metrics_rows_after_resume_point_are_dropped(tmp_path):
     from train import METRIC_FIELDS, open_metrics
 
     path = tmp_path / "metrics.csv"
-    path.write_text(",".join(METRIC_FIELDS) + "\n" + "".join(f"{i},1e-4,2.0,,,1.0\n" for i in range(16)))
+    pad = "," * (len(METRIC_FIELDS) - 6)  # 헤더와 열 수가 같은 행 (DictWriter가 쓰는 그대로)
+    path.write_text(",".join(METRIC_FIELDS) + "\n" + "".join(f"{i},1e-4,2.0,,,1.0{pad}\n" for i in range(16)))
     f, w = open_metrics(str(path), start_step=12)  # 체크포인트는 step 11
     for i in range(12, 14):
         w.writerow({"step": i, "lr": "1e-4", "train_loss": "1.9", "val_loss": "",

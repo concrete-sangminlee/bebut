@@ -8,8 +8,12 @@
 - gradient accumulation으로 유효 배치 확보
 - 체크포인트에 model/optimizer/dataloader step까지 저장 → 완전 재개
 - 주기적 val loss(매번 같은 배치) + 생성 샘플 출력, metrics.csv 로깅 (wandb는 --wandb로 선택)
-- loss·gradient가 NaN/inf가 되면 그 step을 건너뛰고, 연속되면 종료해 감시 스크립트가
-  마지막 체크포인트에서 다시 띄우게 한다
+- loss·gradient가 NaN/inf가 되면 그 step을 건너뛰고, 연속되면 종료 코드 3으로 끝낸다. 연속 횟수는
+  체크포인트에 같이 저장된다 — 재시작해도 이어서 세므로, 같은 자리에서 계속 터지는 고장은 감시
+  스크립트가 재시도하지 않고 멈춰 알린다 (예전엔 재시작마다 0부터 세어, 저장 주기에 따라 같은 자리에서
+  끝없이 재시도하거나 가중치가 멈춘 채 '학습 완료'로 끝났다)
+- --resume 없이 기존 체크포인트 폴더에서 시작하지 않는다, 재개할 때 학습 설정·데이터가 저장 때와
+  같은지 본다 (--allow-config-change로 의도한 변경만 허용)
 
 사용 예:
   python train.py --config debug_30m
@@ -23,6 +27,7 @@ import importlib
 import math
 import os
 import shutil
+import sys
 import time
 
 import torch
@@ -31,9 +36,20 @@ from data.dataloader import ShardedDataLoader
 from model import GPT
 from tokenizer.bpe import ByteBPETokenizer
 
-METRIC_FIELDS = ["step", "lr", "train_loss", "val_loss", "tokens_per_sec", "grad_norm"]
+# val_loss는 학습 내내 처음 데이터(웹)의 val로 잰다. annealing 뒤에는 고품질 데이터의 val을
+# val_loss_anneal에 따로 남긴다 — 예전엔 전환 순간 val_loss 열이 말없이 다른 val로 바뀌어, 곡선이
+# 데이터가 바뀐 자리에서 꺾이고 decay 구간의 웹 분포 성능 변화가 보이지 않았다.
+METRIC_FIELDS = ["step", "lr", "train_loss", "val_loss", "tokens_per_sec", "grad_norm", "val_loss_anneal"]
 LEGACY_FIELDS = METRIC_FIELDS[:5]  # 예전 train.py가 쓰던 열
-MAX_BAD_STEPS = 5  # 연속 비정상 step 허용 횟수 — 넘으면 프로세스를 끝내 재개에 맡긴다
+MAX_BAD_STEPS = 5  # 연속 비정상 step 허용 횟수 — 넘으면 프로세스를 끝낸다
+EXIT_NONFINITE = 3  # 그때의 종료 코드. run_training.sh는 이 코드면 재시도하지 않고 멈춘다
+# 재개할 때 저장 때와 같아야 하는 학습 설정 — 다르면 같은 학습을 잇는 게 아니다. max_steps는 WSD라
+# 늘려 잇는 게 정상이라 뺀다 (대신 annealing 시작점이 decay 시작과 어긋나면 경고한다)
+TRAJECTORY_KEYS = ("warmup_steps", "max_lr", "min_lr", "weight_decay", "grad_clip", "seed", "sampling")
+
+
+class NonFiniteError(RuntimeError):
+    """비정상(NaN/inf) step이 MAX_BAD_STEPS번 연속됐다."""
 
 
 def lr_at(step, cfg):
@@ -59,8 +75,53 @@ def step_if_finite(opt, loss_val, grad_norm, bad_steps, step):
     print(f"경고: step {step} loss {loss_val} / grad norm {gn} — 업데이트 건너뜀 "
           f"({bad_steps}/{MAX_BAD_STEPS})", flush=True)
     if bad_steps >= MAX_BAD_STEPS:
-        raise RuntimeError("비정상 step이 연속됐다 — 마지막 체크포인트에서 재개할 것")
+        raise NonFiniteError(f"비정상 step이 {bad_steps}번 연속됐다 (마지막 step {step})")
     return bad_steps
+
+
+def atomic_save(obj, path):
+    """임시 파일에 다 쓰고 디스크에 내린(fsync) 뒤 이름을 바꾼다. 그냥 덮어쓰면 저장 중에 죽었을 때
+    체크포인트가 깨진다. rename만으로는 프로세스가 죽는 경우만 막는다 — 전원이 끊기면 rename이 데이터보다
+    먼저 디스크에 남아, 이전 파일은 사라지고 새 파일은 비어 있을 수 있다 (예전엔 fsync가 없었다)."""
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        torch.save(obj, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    _fsync_dir(os.path.dirname(os.path.abspath(path)))
+
+
+def _fsync_dir(d):
+    try:  # rename 자체를 디스크에 남긴다 (지원하지 않는 OS·파일시스템이면 넘어간다)
+        fd = os.open(d, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def data_identity(loader):
+    """재개할 때 같은 데이터인지 보는 지문: 토큰 수와 shard 수."""
+    return {"tokens": loader.total, "shards": len(loader.shards)}
+
+
+def accumulate_grads(model, loader, grad_accum, device_type, loss_chunk=None):
+    """한 최적화 step의 gradient를 grad_accum개 마이크로배치로 모은다 → step 전체의 평균 loss(텐서).
+    각 마이크로배치 loss를 grad_accum으로 나눠 backward해야 gradient가 큰 배치 하나의 평균과 같다."""
+    loss_acc = None
+    for _ in range(grad_accum):
+        x, y = loader.next_batch()
+        with torch.autocast(device_type=device_type, dtype=torch.bfloat16):
+            _, loss = model(x, y, loss_chunk=loss_chunk)
+        (loss / grad_accum).backward()
+        part = loss.detach() / grad_accum
+        loss_acc = part if loss_acc is None else loss_acc + part
+    return loss_acc
 
 
 VAL_WINDOWS = 40  # val loss를 잴 윈도우 수 (batch_size와 무관하게 같은 표본)
@@ -103,13 +164,16 @@ def open_metrics(path, start_step=None):
     fields = METRIC_FIELDS
     if os.path.exists(path) and os.path.getsize(path) > 0:
         with open(path, newline="") as f:
-            rows = list(csv.reader(f))
+            raw = f.read()
+        rows = list(csv.reader(raw.splitlines()))
         header = rows[0][:1] == ["step"]
         fields = rows[0] if header else LEGACY_FIELDS
         body = rows[1:] if header else rows
-        keep = body if start_step is None else [
-            r for r in body if r and r[0].strip().isdigit() and int(r[0]) < start_step]
-        if len(keep) != len(body):
+        # 죽은 실행이 쓰다 만 마지막 행('12'처럼 잘린 줄)은 버린다 — 예전엔 남겨서 다음 행이 그 뒤에
+        # 붙어 step '121201' 같은 행이 생겼다. 열 수가 맞고 step이 숫자인 행만 남긴다
+        keep = [r for r in body if len(r) == len(fields) and r[0].strip().isdigit()
+                and (start_step is None or int(r[0]) < start_step)]
+        if len(keep) != len(body) or not raw.endswith("\n"):
             tmp = path + ".tmp"
             with open(tmp, "w", newline="") as f:
                 w = csv.writer(f)
@@ -117,7 +181,7 @@ def open_metrics(path, start_step=None):
                     w.writerow(fields)
                 w.writerows(keep)
             os.replace(tmp, path)
-            print(f"metrics.csv: step {start_step} 이후 행 {len(body) - len(keep)}개를 지우고 이어 씀")
+            print(f"metrics.csv: 행 {len(body) - len(keep)}개(step {start_step} 이후 또는 잘린 행)를 지우고 이어 씀")
         new = False
     else:
         new = True
@@ -141,6 +205,8 @@ def main():
                     help="이 step을 마치면 체크포인트를 저장하고 정상 종료 (GPU 양보·실험용)")
     ap.add_argument("--compile", action="store_true", default=None)
     ap.add_argument("--wandb", action="store_true")
+    ap.add_argument("--allow-config-change", action="store_true",
+                    help="재개할 때 학습 설정·데이터가 저장 때와 달라도 진행 (의도한 변경일 때만)")
     args = ap.parse_args()
 
     conf = importlib.import_module(f"configs.{args.config}")
@@ -152,6 +218,11 @@ def main():
         torch.set_float32_matmul_precision("high")  # TF32
 
     ckpt_dir = os.path.join(args.out_dir, args.config)
+    if not args.resume and os.path.exists(os.path.join(ckpt_dir, "latest.pt")):
+        # 예전엔 --resume을 빠뜨리면 시작하자마자 metrics.csv를 비우고 첫 저장 때 latest.pt를 덮어써,
+        # 몇 주짜리 학습의 재개 지점과 loss 기록이 사라졌다
+        raise SystemExit(f"{ckpt_dir}/latest.pt가 이미 있습니다 — 이어서 하려면 --resume "
+                         f"{ckpt_dir}/latest.pt, 새로 시작하려면 그 폴더를 비우거나 --out-dir을 바꾸세요")
     os.makedirs(ckpt_dir, exist_ok=True)
 
     tok = ByteBPETokenizer.load(args.tokenizer)
@@ -175,6 +246,9 @@ def main():
     anneal_from = tcfg.get("anneal_from_step")
     if anneal_dir and anneal_from is None:
         anneal_from = int(tcfg["max_steps"] * 0.8)  # WSD decay 시작 지점과 맞춘다
+    if anneal_dir and anneal_from != int(tcfg["max_steps"] * 0.8):
+        print(f"경고: annealing 시작(step {anneal_from})이 학습률 decay 시작(step {int(tcfg['max_steps'] * 0.8)},"
+              " max_steps의 80%)과 다릅니다 — max_steps를 바꿨다면 anneal_from_step도 맞추세요", flush=True)
 
     # 초기 가중치를 재현 가능하게 — 예전엔 시드가 없어서 같은 설정도 실행마다 다른 모델이 나왔다
     torch.manual_seed(tcfg.get("seed", 1337))
@@ -183,19 +257,35 @@ def main():
     opt = torch.optim.AdamW(model.param_groups(tcfg["weight_decay"]),
                             lr=tcfg["max_lr"], betas=(0.9, 0.95), fused=(device == "cuda"))
 
+    trajectory = {k: tcfg.get(k) for k in TRAJECTORY_KEYS}
+    trajectory["max_seq_len"] = mcfg.max_seq_len
+    trajectory["tokens_per_step"] = tcfg["batch_size"] * tcfg["grad_accum"] * mcfg.max_seq_len
+
     start_step = 0
+    bad_steps = 0
     loader_state = None
     saved_annealing = None
+    saved_data = None
     if args.resume:
         # CPU로 먼저 읽는다 — 옵티마이저 상태까지 GPU에 바로 올리면 순간 메모리가 두 배가 된다
         ckpt = torch.load(args.resume, map_location="cpu", weights_only=False)
+        changed = {k: (v, trajectory[k]) for k, v in (ckpt.get("trajectory") or {}).items()
+                   if k in trajectory and v != trajectory[k]}
+        if changed and not args.allow_config_change:
+            raise SystemExit("체크포인트를 저장할 때와 학습 설정이 다릅니다 (저장 → 지금): "
+                             + ", ".join(f"{k} {a} → {b}" for k, (a, b) in changed.items())
+                             + " — 의도한 변경이면 --allow-config-change")
         model.load_state_dict(ckpt["model"])
         opt.load_state_dict(ckpt["optimizer"])
+        # 옵티마이저 상태에는 저장 때의 weight_decay가 들어 있어, 설정을 바꿔도 예전 값이 그대로 쓰였다
+        opt.param_groups[0]["weight_decay"] = tcfg["weight_decay"]
         loader_state = ckpt["train_loader"]
         start_step = ckpt["step"] + 1
+        bad_steps = ckpt.get("bad_steps", 0)  # 비정상 step 연속 횟수도 이어서 센다
         saved_annealing = ckpt.get("annealing")  # 이 키가 생기기 전 체크포인트면 None
+        saved_data = ckpt.get("data")
         del ckpt
-        print(f"재개: step {start_step}부터")
+        print(f"재개: step {start_step}부터" + (f" (비정상 step {bad_steps}번 연속 중)" if bad_steps else ""))
 
     # 저장된 로더 상태는 저장 시점에 쓰던 로더의 것이다. 전환은 anneal_from step을
     # 학습하기 전에 일어나므로, 마지막으로 끝낸 step(start_step-1)이 anneal_from 이상이면
@@ -210,7 +300,20 @@ def main():
         # 위치가 웹 데이터 로더에 들어가 엉뚱한 곳부터 읽는다. 조용히 넘어가지 않는다.
         raise SystemExit(f"체크포인트는 annealing={saved_annealing}로 저장됐는데 지금 설정으로는 "
                          f"annealing={annealing}입니다 — anneal_shard_dir·anneal_from_step을 확인할 것")
+    if anneal_dir and not annealing:
+        # annealing 데이터는 전환 step(1.2B: 19,200, 약 3주 뒤)에야 열어서, 경로 오타나 덜 만든 데이터가
+        # 몇 주 뒤에야 드러나고 그때부터 감시 스크립트가 재시작을 반복했다. 시작할 때 미리 열어 본다
+        try:
+            make_loaders(anneal_dir)
+        except (AssertionError, OSError, ValueError) as e:
+            raise SystemExit(f"annealing 데이터({anneal_dir})를 쓸 수 없습니다: {e}") from e
     train_loader, val_loader = make_loaders(anneal_dir if annealing else args.shard_dir)
+    web_val = val_loader if not annealing else make_loaders(args.shard_dir)[1]
+    data_id = data_identity(train_loader)
+    if saved_data is not None and saved_data != data_id and not args.allow_config_change:
+        # epoch 모드의 위치(pos)는 데이터 순열 안의 자리라, 데이터가 바뀌면 엉뚱한 곳을 가리킨다
+        raise SystemExit(f"학습 데이터가 저장할 때와 다릅니다 (저장 {saved_data} → 지금 {data_id}) — "
+                         "같은 --shard-dir로 재개하거나, 의도한 변경이면 --allow-config-change")
     if loader_state is not None:
         train_loader.load_state_dict(loader_state)
     if annealing:
@@ -234,7 +337,6 @@ def main():
     model.train()
     t0 = t_start = time.time()
     last_log = start_step - 1  # 처리량은 마지막 로그 이후 실제로 돈 step 수로 잰다
-    bad_steps = 0
     for step in range(start_step, end_step):
         if anneal_dir and not annealing and step >= anneal_from:
             train_loader, val_loader = make_loaders(anneal_dir)
@@ -247,13 +349,7 @@ def main():
 
         # loss는 GPU 텐서로 모은다. 마이크로배치마다 .item()을 부르면 step당
         # grad_accum번(1.2B 설정에선 256번) CPU-GPU 동기화가 걸린다.
-        loss_acc = torch.zeros((), device=device)
-        for micro in range(tcfg["grad_accum"]):
-            x, y = train_loader.next_batch()
-            with torch.autocast(device_type=device_type, dtype=torch.bfloat16):
-                _, loss = model(x, y, loss_chunk=tcfg.get("loss_chunk"))
-            (loss / tcfg["grad_accum"]).backward()
-            loss_acc += loss.detach() / tcfg["grad_accum"]
+        loss_acc = accumulate_grads(model, train_loader, tcfg["grad_accum"], device_type, tcfg.get("loss_chunk"))
         grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), tcfg["grad_clip"])
         loss_val, gn = loss_acc.item(), grad_norm.item()
 
@@ -273,10 +369,15 @@ def main():
                   f"| {tps/1e3:.0f}K tok/s | 남은 시간 ~{eta:.1f}h", flush=True)
             tps = f"{tps:.0f}"
 
-        val_loss = ""
+        val_loss = val_anneal = ""
         if step > 0 and step % tcfg["eval_every"] == 0:
-            val_loss = estimate_val_loss(model, val_loader, None, device_type, tcfg.get("loss_chunk"))
-            print(f"step {step:6d} | val loss {val_loss:.4f}")
+            val_loss = estimate_val_loss(model, web_val, None, device_type, tcfg.get("loss_chunk"))
+            if annealing:
+                val_anneal = estimate_val_loss(model, val_loader, None, device_type, tcfg.get("loss_chunk"))
+                print(f"step {step:6d} | val loss {val_loss:.4f} | annealing 데이터 val {val_anneal:.4f}")
+                val_anneal = f"{val_anneal:.4f}"
+            else:
+                print(f"step {step:6d} | val loss {val_loss:.4f}")
             # 생성 샘플로 정성 확인
             raw = getattr(model, "_orig_mod", model)
             ids = tok.encode("대한민국의 수도는")
@@ -288,11 +389,14 @@ def main():
             val_loss = f"{val_loss:.4f}"
 
         metrics.writerow({"step": step, "lr": f"{lr:.3e}", "train_loss": f"{loss_val:.4f}",
-                          "val_loss": val_loss, "tokens_per_sec": tps, "grad_norm": f"{gn:.4f}"})
+                          "val_loss": val_loss, "tokens_per_sec": tps, "grad_norm": f"{gn:.4f}",
+                          "val_loss_anneal": val_anneal})
         if run:
             log = {"loss": loss_val, "lr": lr, "grad_norm": gn}
             if val_loss != "":
                 log["val_loss"] = float(val_loss)
+            if val_anneal != "":
+                log["val_loss_anneal"] = float(val_anneal)
             run.log(log, step=step)
 
         last = step == tcfg["max_steps"] - 1
@@ -312,29 +416,28 @@ def main():
                 "step": step,
                 "config": args.config,
                 "annealing": annealing,
+                "bad_steps": bad_steps,
+                "trajectory": trajectory,
+                "data": data_identity(train_loader),  # 지금 쓰는 로더(annealing이면 고품질 데이터)
             }
-            # 원자적 저장: 임시 파일에 다 쓴 뒤 rename.
-            # 그냥 덮어쓰면 저장 중 중단됐을 때 체크포인트가 깨져 학습 전체를 잃는다.
             path = os.path.join(ckpt_dir, "latest.pt")
-            tmp = path + ".tmp"
-            torch.save(ckpt, tmp)
-            os.replace(tmp, path)
+            atomic_save(ckpt, path)
             metrics_f.flush()
+            os.fsync(metrics_f.fileno())
 
             if snapshot:
                 # 스냅샷도 원자적으로. 예전엔 바로 써서, 쓰는 중에 죽으면 잘린 step_N.pt가 남고
                 # (재개는 N+1부터라 다시 안 만들어진다) 마일스톤 평가가 그 파일에서 매번 죽었다.
-                # latest.pt를 하드링크하면 14GB를 두 번 쓰지 않는다 — latest.pt는 다음 저장 때
-                # rename으로 바뀌므로 링크한 내용은 그대로 남는다. 링크가 안 되면 복사.
+                # 하드링크가 아니라 복사한다: 예전엔 latest.pt를 하드링크해서, 마지막 step이나
+                # --stop-after 뒤에 latest.pt를 제자리에 덮어쓰면(cp step_016000.pt latest.pt로 되돌리기)
+                # 같은 inode인 최종·annealing 직전 스냅샷이 함께 바뀌었다. 스냅샷은 전체에서 몇 번뿐이다
                 snap = os.path.join(ckpt_dir, f"step_{step:06d}.pt")
                 snap_tmp = snap + ".tmp"
-                if os.path.exists(snap_tmp):
-                    os.remove(snap_tmp)
-                try:
-                    os.link(path, snap_tmp)
-                except OSError:
-                    shutil.copyfile(path, snap_tmp)
+                shutil.copyfile(path, snap_tmp)
+                with open(snap_tmp, "rb+") as f:
+                    os.fsync(f.fileno())
                 os.replace(snap_tmp, snap)
+                _fsync_dir(ckpt_dir)
                 print(f"스냅샷 저장: {snap}")
             # 정지 절차(OPERATIONS.md)가 이 줄을 보고 프로세스를 끈다 — 스냅샷까지 끝난 뒤에 찍는다
             print(f"체크포인트 저장: {path} (step {step})", flush=True)
@@ -346,5 +449,14 @@ def main():
         print("학습 완료")
 
 
+def cli():
+    try:
+        main()
+    except NonFiniteError as e:
+        print(f"중단: {e}. 같은 체크포인트에서 다시 시작해도 같은 자리에서 반복될 가능성이 크다 — 데이터·학습률을 "
+              f"확인할 것 (종료 코드 {EXIT_NONFINITE}: run_training.sh는 재시도하지 않는다)", flush=True)
+        sys.exit(EXIT_NONFINITE)
+
+
 if __name__ == "__main__":
-    main()
+    cli()
