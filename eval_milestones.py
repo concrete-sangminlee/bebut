@@ -27,11 +27,15 @@ torch.set_num_threads(int(os.environ.get("EVAL_THREADS", "24")))
 
 import importlib
 
-from eval import FORMATTERS, kobest_details, perplexity
+from eval import kobest_details, perplexity
 from data.dataloader import ShardedDataLoader
 from model import GPT
 from sample import load_checkpoint
 from tokenizer.bpe import ByteBPETokenizer
+
+
+# 마일스톤은 예전 곡선과 이어지게 처음의 세 과제만 (milestones.csv의 열). WiC·SentiNeg는 final_eval에서
+MILESTONE_TASKS = ("copa", "boolq", "hellaswag")
 
 
 def save_details(path, label, record):
@@ -51,8 +55,10 @@ def main():
     ap.add_argument("--config", default="base_1b")
     ap.add_argument("--tokenizer", default="tokenizer/tokenizer.json")
     ap.add_argument("--shard-dir", default="data/shards_26b")
-    ap.add_argument("--limit", type=int, default=200, help="KOBEST 문항 수 (속도 위해 제한)")
-    ap.add_argument("--shots", type=int, default=5)
+    # 문서의 절차(watch_milestones.sh, OPERATIONS.md)와 같은 기본값 — 예전 기본값(200문항, 5-shot)으로
+    # 손으로 돌리면 곡선에 조건이 다른 점이 말없이 섞였다
+    ap.add_argument("--limit", type=int, default=500, help="KOBEST 문항 수 (속도 위해 제한)")
+    ap.add_argument("--shots", type=int, default=2)
     ap.add_argument("--ppl-iters", type=int, default=8)
     args = ap.parse_args()
 
@@ -96,7 +102,7 @@ def main():
             ppl, _ = perplexity(model, loader, args.ppl_iters, "cpu")
 
             scores, details = {}, {}
-            for task in FORMATTERS:
+            for task in MILESTONE_TASKS:
                 details[task] = kobest_details(model, tok, task, args.shots, "cpu", args.limit)
                 scores[task] = details[task]["acc_calib"]
                 # 예측이 한 선택지로 쏠리면 정확도는 라벨 분포일 뿐이다

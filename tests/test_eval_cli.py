@@ -50,6 +50,10 @@ DATA = {
         "hellaswag": {s: Rows({"context": f"남자가 {i}층 계단을 올라갔다.", "ending_1": "문을 열었다.",
                                "ending_2": "잠을 잤다.", "ending_3": "밥을 먹었다.", "ending_4": "책을 읽었다.",
                                "label": i % 4} for i in range(8)) for s in ("train", "test")},
+        "wic": {s: Rows({"word": "배", "context_1": f"[배]가 {i}척 떠 있다.", "context_2": "[배]가 아프다.",
+                         "label": i % 2} for i in range(8)) for s in ("train", "test")},
+        "sentineg": {s: Rows({"sentence": f"배송이 {i}일 걸렸지만 만족해요", "label": (i + 1) % 2}
+                              for i in range(8)) for s in ("train", "test")},
     },
     "HAERAE-HUB/KMMLU": {sub: {"dev": Rows(_kmmlu(i) for i in range(5)), "test": Rows(_kmmlu(i) for i in range(6))}
                          for sub in ("Biology", "Law")},

@@ -118,10 +118,18 @@ def _counts(r, metric):
 
 
 def compare_benchmark(a: dict, b: dict, metric: str = "acc_calib") -> dict:
-    """같은 벤치마크의 두 결과 → 비교. 문항별 정오가 둘 다 있으면 짝 비교, 아니면 짝 없는 비교."""
+    """같은 벤치마크의 두 결과 → 비교. 문항별 정오가 둘 다 있으면 짝 비교, 아니면 짝 없는 비교.
+
+    문항 수가 다르면(--limit을 다르게 잰 두 결과 — --limit은 앞 문항부터 자른다) 공통 앞부분끼리 짝짓고
+    note에 적는다. 예전엔 여기서 예외로 죽었다. 과목별 결과(KMMLU)는 과목마다 앞부분이라 이 규칙이 맞지
+    않아 짝 없는 비교로 넘어간다."""
     ia, ib = _items(a, metric), _items(b, metric)
     if ia is not None and ib is not None:
-        return paired_diff(ia, ib)
+        if len(ia) == len(ib):
+            return paired_diff(ia, ib)
+        if "by_config" not in a and "by_config" not in b:
+            n = min(len(ia), len(ib))
+            return {**paired_diff(ia[:n], ib[:n]), "note": f"문항 수가 달라({len(ia)} vs {len(ib)}) 앞 {n}문항끼리"}
     return unpaired_diff(*_counts(a, metric), *_counts(b, metric))
 
 
@@ -134,7 +142,15 @@ def compare_chat(a: dict, b: dict) -> dict | None:
         return "".join("-" if x.get("correct") is None or x.get("excluded") or x.get("type") == "오염대조"
                        else str(int(x["correct"])) for x in r["answers"])
 
+    _same_questions(a, b)
     return paired_diff(marks(a), marks(b))
+
+
+def _same_questions(a, b):
+    """두 결과의 답변이 같은 질문 순서인지 — 자리로 짝짓기 전에 확인한다 (문항 파일이 바뀌었으면 엉뚱한 짝)."""
+    qa, qb = [x.get("q") for x in a["answers"]], [x.get("q") for x in b["answers"]]
+    if len(qa) != len(qb) or any(x is not None and y is not None and x != y for x, y in zip(qa, qb)):
+        raise ValueError("두 결과의 대화 평가 질문이 다르다 — 같은 문항 파일로 잰 결과끼리만 비교할 수 있다")
 
 
 def compare_flags(a: dict, b: dict, key: str) -> dict | None:
@@ -143,6 +159,7 @@ def compare_flags(a: dict, b: dict, key: str) -> dict | None:
     rows = [r.get("answers") or [] for r in (a, b)]
     if not rows[0] or not all(key in x for r in rows for x in r):
         return None
+    _same_questions(a, b)
     c = paired_diff(*("".join(str(int(bool(x[key]))) for x in r) for r in rows))
     c["unit"] = "해당"  # 출력에서 '맞힘' 대신 쓴다 — 정답이 아니라 그런 답이 나온 문항 수다
     return c
@@ -165,13 +182,35 @@ def compare_results(a: dict, b: dict, metric: str = "acc_calib") -> dict:
     return out
 
 
+def holm(ps):
+    """Holm-Bonferroni로 보정한 p값들 (입력 순서 그대로). 한 번에 여러 비교를 출력하면 차이가 없어도
+    p < 0.05가 우연히 나온다 — sft_eval 기본 설정은 비교가 18개라 아무 차이가 없어도 한 번쯤은 '유의'가 뜬다."""
+    order = sorted(range(len(ps)), key=lambda i: ps[i])
+    out, run = [0.0] * len(ps), 0.0
+    for rank, i in enumerate(order):
+        run = max(run, min(1.0, (len(ps) - rank) * ps[i]))
+        out[i] = run
+    return out
+
+
+def adjust(comparisons):
+    """비교들(dict 목록)에 p_holm을 붙인다 (한 실행에서 출력하는 비교 전체를 한 묶음으로)."""
+    for c, p in zip(comparisons, holm([c["p"] for c in comparisons])):
+        c["p_holm"] = p
+    return comparisons
+
+
 def format_comparison(name: str, c: dict) -> str:
     unit = c.get("unit", "맞힘")
     kind = (f"짝 비교 n={c['n']}, A만 {unit} {c['a_only']} · B만 {unit} {c['b_only']}" if c["method"] == "paired"
             else f"짝 없는 비교 n={c['n']} — 문항별 기록이 없어 구간이 넓다")
-    verdict = "유의" if c["p"] < 0.05 else "잡음과 구분 안 됨"
+    p = c.get("p_holm", c["p"])  # 여러 비교를 함께 냈으면 보정한 p로 판정한다
+    verdict = "유의" if p < 0.05 else "잡음과 구분 안 됨"
+    adj = f", 다중비교 보정 {p:.3f}" if "p_holm" in c else ""
+    note = f", {c['note']}" if c.get("note") else ""
     return (f"  {name:<10} {c['acc_a']*100:5.1f}% → {c['acc_b']*100:5.1f}%  차이 {c['diff']*100:+5.1f}%p  "
-            f"95% 구간 [{c['ci95'][0]*100:+.1f}, {c['ci95'][1]*100:+.1f}]  p={c['p']:.3f} ({verdict})  [{kind}]")
+            f"95% 구간 [{c['ci95'][0]*100:+.1f}, {c['ci95'][1]*100:+.1f}]  p={c['p']:.3f}{adj} ({verdict})  "
+            f"[{kind}{note}]")
 
 
 def print_comparisons(results: dict, metric: str = "acc_calib") -> None:
@@ -180,9 +219,10 @@ def print_comparisons(results: dict, metric: str = "acc_calib") -> None:
     pairs = list(zip(labels, labels[1:]))
     if len(labels) > 2:
         pairs.append((labels[0], labels[-1]))
-    for a, b in pairs:
-        res = compare_results(results[a], results[b], metric)
+    blocks = [(a, b, compare_results(results[a], results[b], metric)) for a, b in pairs]
+    adjust([c for _, _, res in blocks for c in res.values()])  # 이 출력 전체가 한 묶음
+    for a, b, res in blocks:
         if res:
-            print(f"\n비교: {a} → {b}")
+            print(f"\n비교: {a} → {b} (판정은 출력한 비교 {sum(len(r) for _, _, r in blocks)}개 전체로 보정한 p)")
             for name, c in res.items():
                 print(format_comparison(name, c))

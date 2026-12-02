@@ -49,17 +49,17 @@
 
 | | 대화 정답률 | 스스로 멈춤 | 반복 루프 | COPA † | HellaSwag † |
 |---|---|---|---|---|---|
-| 베이스 | 66.7% | 92% | 11% | 67.1% | 40.0% |
-| SFT 에폭0 | 63.3% | 100% | 3% | 66.9% | 40.8% |
-| **SFT 최종** | **70.0%** | 97% | 8% | 66.4% | 40.8% |
+| 베이스 | 66.7% | 92% | 3% | 67.1% | 40.0% |
+| SFT 에폭0 | 63.3% | 100% | 0% | 66.9% | 40.8% |
+| **SFT 최종** | **70.0%** | 97% | 3% | 66.4% | 40.8% |
 
 † 첫 토큰 누락 버그가 있는 채점기로 측정 — 재측정 전까지 참고값입니다.
 ‡ 1.2B 값은 held-out이 아닙니다. val 문서의 76%(위키·영어 Edu)를 annealing이 다시 학습했습니다. 완전한 held-out은 annealing 직전의 18.84까지입니다([RESULTS §2 정정](docs/RESULTS.md#2-annealing-효과-전체-문항-gpu-같은-조건--kobest-)).
 
 **이 표의 차이를 읽는 법.** 대화 평가는 30문항이라 베이스 66.7%와 SFT 최종 70.0%는 한 문항 차이이고
 (같은 문항 짝 비교 p=1.0), KOBEST의 SFT 전후 차이도 모두 p>0.7입니다 — SFT가 정답률을 올렸다는
-증거도, 깎았다는 증거도 없습니다. 멈춤·반복의 변화도 36문항 중 1~3문항 차이(p=0.25~1.0)라 방향만
-읽을 수 있습니다 (`python compare_evals.py logs/sft_eval.json --a 베이스 --b "SFT 최종"`,
+증거도, 깎았다는 증거도 없습니다. 멈춤의 변화도 36문항 중 1~3문항 차이(p=0.25~1.0)라 방향만
+읽을 수 있고, 반복 루프는 세 모델 모두 0~1문항입니다(예전 판정기는 평범한 문장까지 세어 11% → 3~8%로 적었다) (`python compare_evals.py logs/sft_eval.json --a 베이스 --b "SFT 최종"`,
 [RESULTS §3](docs/RESULTS.md)).
 
 **다른 모델과의 비교**는 토크나이저와 무관한 원문 기준 bits-per-byte로 합니다. 같은 한국어 웹
@@ -137,9 +137,12 @@ pre-tokenizer"로 거부하기 때문입니다.
 
 ## 표준 한국어 벤치마크
 
-KOBEST에 더해 다른 한국어 모델과 나란히 놓을 수 있는 **KMMLU**(45과목 전문 지식, 과목별
-dev 5문항으로 5-shot)와 **HAE-RAE Bench 1.0**(한국 문화·역사·어휘·독해 6범주)을 잽니다.
-`final_eval.py`가 기본으로 함께 돌리고, 결과에는 과목별 점수와 과목 평균(macro)이 남습니다.
+**KoBEST 다섯 과제**(BoolQ · COPA · WiC · HellaSwag · SentiNeg — KoBEST 논문과 polyglot-ko 모델 카드가
+보고하는 전부, 정확도와 **macro-F1**)에 더해, 다른 한국어 모델과 나란히 놓을 수 있는 **KMMLU**(45과목
+전문 지식, 과목별 dev 5문항으로 5-shot)와 **HAE-RAE Bench 1.0**(한국 문화·역사·어휘·독해 6범주)을 잽니다.
+`final_eval.py`가 기본으로 함께 돌리고, 결과에는 과목별 점수와 과목 평균(macro)이 남습니다. macro-F1은
+한쪽으로 쏠린 예측을 드러냅니다 — 반반인 과제에서 전부 '예'라고 하면 정확도는 50%지만 F1은 0.33입니다
+(예전엔 셋만 재서 공개 모델의 발표 수치와 비교할 수 없었고, 쏠림은 손으로 찾아야 했다).
 
 - 형식 두 가지: `cloze`(기본 — 선택지 **내용**의 로그확률을 비교)와 `mc`(보기를 A~D로 나열하고
   **문자**를 비교 — KMMLU 논문·리더보드와 같은 형식). 1B급 모델은 mc 형식에서 거의 무작위
@@ -161,7 +164,7 @@ dev 5문항으로 5-shot)와 **HAE-RAE Bench 1.0**(한국 문화·역사·어휘
 # 계산 약점(0%) 보완 실험 — 풀이를 보여주는 산술 대화 2만 개를 SFT에 섞는다
 python -m data.make_math_sft --n 20000 --out data/math_sft.jsonl
 python sft.py --base checkpoints/base_1b/latest.pt --config sft_1b --extra-data data/math_sft.jsonl
-python sft_eval.py --questions evals/math_heldout_ko.json --skip-kobest --models 최종=checkpoints/sft_1b/latest.pt
+python sft_eval.py --questions evals/math_heldout_ko.json --skip-kobest --models 최종=checkpoints/sft_1b/latest.pt --out logs/sft_eval_math.json
 
 # DPO — 같은 질문의 좋은 답·나쁜 답 쌍으로 선호를 학습 (prefs.jsonl은 직접 준비)
 python dpo.py --base checkpoints/sft_1b/latest.pt --config dpo_1b --data prefs.jsonl
@@ -205,11 +208,12 @@ python dpo.py --base checkpoints/sft_1b/latest.pt --config dpo_1b --data prefs.j
 - **내보내기** — safetensors·HF tokenizer.json ([export_hf.py](export_hf.py)), GGUF v3와
   Q8_0 · Q4_0 양자화 ([export_gguf.py](export_gguf.py))를 직접 구현 (gguf-py 참조 구현과 바이트 단위로 같음)
 - **DPO** — 참조 모델 대비 선호 학습, 응답 위치만 청크 단위 lm_head ([dpo.py](dpo.py))
-- **평가** — perplexity·bits-per-byte, KOBEST·**KMMLU(45과목)·HAE-RAE Bench(6범주)**
+- **평가** — perplexity·bits-per-byte, KoBEST 5과제(macro-F1)·**KMMLU(45과목)·HAE-RAE Bench(6범주)**
   (바이트 오프셋 기반 선택지 경계, 배치 채점, 비조건부 정규화, 예측 쏠림 감지, 긴 문맥 왼쪽 자르기),
   오염 검사, 원문 기준 BPB로 다른 모델과 비교 ([eval.py](eval.py), [evals/](evals/))
-- **통계** — Wilson 구간, 같은 문항끼리의 정확 McNemar 검정, 차이의 95% 구간을 표준 라이브러리로
-  ([evals/stats.py](evals/stats.py)). 평가 결과에 문항별 정오를 남겨 두 모델을 짝 비교한다
+- **통계** — Wilson 구간, 같은 문항끼리의 정확 McNemar 검정, 차이의 95% 구간, 한 번에 낸 여러 비교의
+  다중비교 보정(Holm)을 표준 라이브러리로 ([evals/stats.py](evals/stats.py)). 평가 결과에 문항별 정오를
+  남겨 두 모델을 짝 비교한다
 
 ## 전체 재현 절차
 
