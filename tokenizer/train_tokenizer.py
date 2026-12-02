@@ -19,8 +19,6 @@ import argparse
 import os
 import time
 
-from datasets import load_dataset
-
 from .bpe import ByteBPETokenizer
 
 MIX = [
@@ -33,6 +31,8 @@ MIX = [
 
 def iter_corpus(sample_mb: float):
     """각 소스에서 비율만큼 스트리밍으로 텍스트를 읽어온다."""
+    from datasets import load_dataset  # 여기서만 — 테스트·CI(datasets 없음)가 모듈을 import할 수 있게
+
     for name, config, split, ratio in MIX:
         budget = int(sample_mb * 1e6 * ratio)
         got = 0
