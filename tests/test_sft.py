@@ -59,7 +59,8 @@ def test_sft_e2e_saves_epoch_checkpoints(tmp_path, tiny_tok):
     torch.save({"model": GPT(mcfg).state_dict(), "step": 0, "config": "ci_tiny"}, base)
     with open(tmp_path / "data.jsonl", "w") as f:
         for i in range(120):
-            row = ({"messages": [{"role": "user", "content": f"질문 {i % 7}"},
+            # 홀수 줄은 질문이 모두 달라 val 후보, 짝수 줄은 똑같은 예제 60개 — train에만 들어간다
+            row = ({"messages": [{"role": "user", "content": f"질문 {i}"},
                                  {"role": "assistant", "content": "안녕하세요. 오늘 날씨가 정말 좋네요."}]}
                    if i % 2 else {"instruction": "인사해줘", "output": "안녕하세요. 저는 학생입니다."})
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -76,6 +77,7 @@ def test_sft_e2e_saves_epoch_checkpoints(tmp_path, tiny_tok):
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
     assert "추가 데이터" in r.stdout and "train 112 / val 24" in r.stdout  # val은 기본 데이터만
+    assert "경고: 한 번만" not in r.stdout  # val은 한 번만 나오는 예제로 다 채웠다
     out = tmp_path / "out" / "ci_tiny_sft"
     assert {"epoch0.pt", "epoch1.pt", "latest.pt"} <= set(os.listdir(out))
     vals = [float(v) for v in re.findall(r"val loss[^0-9]*([0-9.]+)", r.stdout)]
@@ -134,7 +136,7 @@ def test_sft_resume_is_bit_exact(tmp_path, tiny_tok):
     torch.save({"model": GPT(mcfg).state_dict(), "step": 0, "config": "ci_tiny"}, base)
     with open(tmp_path / "data.jsonl", "w") as f:
         for i in range(140):  # train 112 → 에폭당 14 step, 2 에폭
-            f.write(json.dumps({"instruction": f"질문 {i % 11}", "output": f"답은 {i % 5}번입니다. 안녕하세요."},
+            f.write(json.dumps({"instruction": f"질문 {i}", "output": f"답은 {i % 5}번입니다. 안녕하세요."},
                                ensure_ascii=False) + "\n")
 
     _run_sft(tmp_path, "full", "--base", base)
@@ -165,7 +167,7 @@ def test_sft_resume_is_bit_exact(tmp_path, tiny_tok):
     vals = re.findall(r"epoch (\d) 종료 \| val loss ([0-9.]+)", r.stdout)
     full = re.findall(r"epoch (\d) 종료 \| val loss ([0-9.]+)",
                       _run_sft(tmp_path, "full2", "--base", base).stdout)
-    assert vals == full and len(vals) == 2
+    assert vals == full and len(vals) == 2 and all(float(v) > 0 for _, v in vals)  # val이 비지 않았다
 
     # 데이터가 바뀌면 재개를 거절한다 (위치가 다른 예제를 가리키게 된다)
     _run_sft(tmp_path, "other", "--base", base, "--stop-after", "2")

@@ -33,10 +33,11 @@ import os
 import random
 import time
 from array import array
+from collections import Counter
 
 import torch
 
-from chat import encode_messages, instruction_to_messages
+from chat import IM_END, encode_messages, fit_messages, instruction_to_messages, nfc
 from model import GPT
 from sample import device_type_of, load_checkpoint, pick_device
 from tokenizer.bpe import ByteBPETokenizer
@@ -50,12 +51,40 @@ DATASETS = [
 
 
 def example_from_messages(tok, messages, max_len):
-    """messages → (ids, mask). 응답이 거의 다 잘리면 None."""
+    """messages → (ids, mask). 응답이 거의 다 잘리면 None.
+
+    max_len을 넘으면 앞 턴(질문)을 템플릿을 지키며 줄여(chat.fit_messages) 마지막 답과 <|im_end|>를
+    남긴다. 예전엔 뒤를 잘라서, 질문이 긴 예제(요약·문서 질문)는 답이 통째로 잘려 버려졌고(1.2B SFT에서
+    2,133개) 답이 긴 예제는 끝과 <|im_end|> 없이 학습됐다(4,418개). 답 자체가 너무 길어 질문 자리가
+    max_len의 1/4도 안 남을 때만 예전처럼 뒤를 자른다.
+    """
     ids, mask = encode_messages(tok, messages, add_generation_prompt=False)
+    if len(ids) > max_len and len(messages) > 1 and messages[-1]["role"] == "assistant":
+        answer = tok.encode(nfc(messages[-1]["content"])) + [tok.special_tokens[IM_END]]
+        room = max_len - len(answer)
+        if room >= max_len // 4:
+            # 질문을 줄인 프롬프트 + 답 = encode_messages(질문 + [답])과 같은 형식 (assistant 턴은 머리와
+            # 내용을 따로 토큰화한다). 앞의 assistant 턴들은 문맥으로만 남는다
+            prompt = fit_messages(tok, messages[:-1], room)
+            ids, mask = prompt + answer, [0] * len(prompt) + [1] * len(answer)
     ids, mask = ids[:max_len], mask[:max_len]
     if sum(mask) < 4:  # 응답 토큰이 4개도 안 남으면 버림 (예전 규칙과 같다)
         return None
     return ids, mask
+
+
+def split_val(examples, n_val):
+    """(val, train). val은 셔플된 순서에서, 데이터에 한 번만 나오는 예제로 n_val개 고른다.
+
+    같은 예제가 train에도 있으면 val loss는 일반화가 아니라 기억을 잰다. KoAlpaca·KULLM엔 토큰까지
+    같은 예제가 4,875개 있었고, 예전 분할(앞에서 n_val개)은 val의 5.3%(응답 토큰의 8.7%)가 train에
+    그대로 있었다 — 더 오래 학습한 모델이 유리하게 나오는 쪽으로. 중복 예제는 모두 train에 남는다.
+    """
+    counts = Counter(tuple(ids) for ids, _ in examples)
+    val, train = [], []
+    for ex in examples:
+        (val if len(val) < n_val and counts[tuple(ex[0])] == 1 else train).append(ex)
+    return val, train
 
 
 def _instruction_row(instruction, inp, output):
@@ -265,11 +294,14 @@ def main():
     tok = ByteBPETokenizer.load(args.tokenizer)
     examples = build_examples(tok, tcfg["max_len"], args.limit, args.data)
     n_val = min(max(64, len(examples) // 100), len(examples) // 5)
-    val_ex, train_ex = examples[:n_val], examples[n_val:]
+    val_ex, train_ex = split_val(examples, n_val)
+    if len(val_ex) < n_val:
+        print(f"경고: 한 번만 나오는 예제가 {len(val_ex)}개뿐이라 val이 {n_val}개보다 작다", flush=True)
     # 추가 데이터는 분할 '뒤에' 학습 쪽에만 붙인다. 앞에서 섞으면 Random(42) 셔플 결과가
-    # 달라져 val이 통째로 바뀌고, 예전 실행과 val loss를 비교할 수 없게 된다.
+    # 달라져 val이 통째로 바뀐다. val과 똑같은 예제는 빼고 붙인다.
+    val_keys = {tuple(ids) for ids, _ in val_ex}
     for path in args.extra_data:
-        extra = build_examples(tok, tcfg["max_len"], None, path)
+        extra = [e for e in build_examples(tok, tcfg["max_len"], None, path) if tuple(e[0]) not in val_keys]
         train_ex += extra
         print(f"추가 데이터 {path}: {len(extra)}개를 학습에 더함")
     print(f"train {len(train_ex)} / val {len(val_ex)} 예제")

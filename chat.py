@@ -112,8 +112,8 @@ def fit_messages(tok, messages, budget: int, step: int | None = None) -> list[in
     sys_len = sum(len(_encode_turn(tok, m)[0]) for m in system)
     lens = [len(_encode_turn(tok, m)[0]) for m in rest]
     total = sys_len + sum(lens) + gen
-    if total <= budget:
-        return encode_prompt(tok, system + rest)
+    if total <= budget:  # 순서 그대로 (예전엔 중간의 system을 맨 앞으로 옮겼다)
+        return encode_prompt(tok, messages)
     if rest:
         step = step or max(1, budget // 4)
         need = total - budget

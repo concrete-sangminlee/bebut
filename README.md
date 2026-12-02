@@ -175,7 +175,7 @@ python dpo.py --base checkpoints/sft_1b/latest.pt --config dpo_1b --data prefs.j
 - **DPO**는 SFT 모델을 참조 모델로 두고(참조 로그확률은 학습 전에 한 번 계산) `-log σ(β·[(log π − log π_ref)(chosen) − (…)(rejected)])`를
   최소화합니다. 시작 loss가 정확히 ln 2인지, 로그확률·gradient가 직접 계산한 값과 같은지,
   실제 학습에서 선호가 생기는지를 테스트로 확인합니다. 데이터는 `{"prompt", "chosen", "rejected"}`,
-  멀티턴 `messages`, UltraFeedback-binarized 형식 JSONL 또는 `hf:<데이터셋>`.
+  멀티턴 `messages`, UltraFeedback-binarized 형식 JSONL 또는 `hf:<데이터셋>[:<split>]`.
 
 ## 무엇을 직접 만들었나
 
