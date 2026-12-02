@@ -82,8 +82,7 @@ python -m evals.quant_quality --llama-types q4_k_m q5_k_m q6_k --torch-check --o
 
 `sample.py --chat`과 `serve.py`는 기본으로 켜져 있고, 서버 응답의
 `usage.prompt_tokens_details.cached_tokens`와 웹 UI의 "문맥 N토큰 중 M토큰 캐시 재사용"으로
-확인할 수 있습니다. fp32에선 결과가 캐시 없이 생성한 것과 토큰 단위로 같습니다. bf16에선
-반올림 차이로 드물게 달라질 수 있어, 완전한 재현이 필요하면 `--no-prefix-cache`로 끕니다.
+확인할 수 있습니다. 캐시를 거친 logits는 전부 다시 계산한 것과 fp32에서도 1e-7 정도 다르므로 greedy 출력은 사실상 같고, seed 샘플링은 드물게(수백 토큰에 한 번꼴) 다른 토큰을 고를 수 있습니다. bf16에선 더 자주 다릅니다. 비트 단위로 같아야 하면(평가 등) `--no-prefix-cache`로 끕니다.
 
 ## 권장 구성
 

@@ -8,12 +8,22 @@ base_url만 바꾸면 그대로 붙는다. 프레임워크(FastAPI 등) 없이 h
 엔드포인트:
   GET  /                     웹 채팅 UI (web/chat.html)
   GET  /health               상태
-  GET  /v1/models            모델 목록
-  POST /v1/chat/completions  대화 (stream: true면 Server-Sent Events)
-  POST /v1/completions       문장 이어쓰기 (베이스 모델용)
+  GET  /v1/models            모델 목록 (GET /v1/models/<이름>도)
+  POST /v1/chat/completions  대화 (stream: true면 Server-Sent Events, logprobs · top_logprobs)
+  POST /v1/completions       문장 이어쓰기 (베이스 모델용, logprobs · echo — lm-eval-harness의
+                             local-completions가 쓰는 형식이라 이 서버로 바로 채점할 수 있다)
+
+지원하지 않는 요청은 조용히 무시하지 않고 400으로 알린다 (n > 1, stop 5개 이상, stream이 bool이 아님,
+스트리밍 중 logprobs). 예전엔 n=3에 답 하나, logprobs=true에 null을 돌려줘 결과가 그럴듯해 보였다.
+
+인증: --api-key를 주면 /v1/* 요청은 'Authorization: Bearer <키>'가 있어야 한다 (openai SDK의 api_key가
+그대로 들어간다). CORS: 기본은 다른 출처의 브라우저 페이지에 열지 않는다 — 예전엔 'Access-Control-Allow-Origin:
+*'이라 사용자가 연 아무 웹페이지나 이 서버로 생성하고 결과를 읽을 수 있었다. 다른 출처의 웹 UI를 붙이려면
+--cors-origin.
 
 사용:
   python serve.py --ckpt checkpoints/sft_1b/latest.pt            # http://127.0.0.1:8000
+  python serve.py --ckpt ... --host 0.0.0.0 --api-key 비밀키       # 외부에 열 때는 키와 함께
   curl localhost:8000/v1/chat/completions -H 'Content-Type: application/json' \\
        -d '{"messages":[{"role":"user","content":"안녕?"}],"stream":true}'
 
@@ -22,6 +32,7 @@ base_url만 바꾸면 그대로 붙는다. 프레임워크(FastAPI 등) 없이 h
 """
 
 import argparse
+import hmac
 import json
 import math
 import os
@@ -29,8 +40,10 @@ import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 import torch
+import torch.nn.functional as F
 
 from chat import ROLES, StreamDecoder, fit_messages, nfc
 from sample import load_model, pick_device
@@ -43,25 +56,51 @@ class BadRequest(Exception):
     pass
 
 
+TOP_LOGPROBS_MAX = 20  # OpenAI와 같은 상한
+
+
 class Engine:
     """모델 + 토크나이저 + 직렬화 락. HTTP와 무관한 생성 로직을 담아 테스트하기 쉽게 한다."""
 
-    def __init__(self, model, tok, name="bebut", prefix_cache=True):
+    def __init__(self, model, tok, name="bebut", prefix_cache=True, cache_slots=4):
         self.model, self.tok, self.name = model, tok, name
         self.lock = threading.Lock()
-        # 요청 사이에 K·V를 재사용한다. 같은 대화를 이어가는 요청은 기록 전체를 다시 넣지만
-        # 앞부분이 지난 요청과 같으므로 그 부분은 계산하지 않는다. 다른 대화가 끼어들면
-        # 공통 접두부가 짧아져 그만큼 다시 계산할 뿐이다 (락 안에서만 쓰므로 스레드 안전).
-        # fp32에선 결과가 캐시 없이 생성한 것과 같다. bf16(CUDA·bf16 지원 CPU의 기본)에선 반올림 차이로
-        # 같은 요청·같은 seed라도 직전 요청에 따라 드물게 다른 답이 나올 수 있어, 완전한
-        # 재현이 필요하면 --no-prefix-cache로 끈다.
-        self.cache = model.new_cache() if prefix_cache else None
+        # 요청 사이에 K·V를 재사용한다. 같은 대화를 이어가는 요청은 기록 전체를 다시 넣지만 앞부분이
+        # 지난 요청과 같으므로 그 부분은 계산하지 않는다 (락 안에서만 쓰므로 스레드 안전).
+        # 캐시를 여러 개(slot) 두고 요청마다 공통 접두부가 가장 긴 것을, 없으면 가장 오래 안 쓴 것을 쓴다.
+        # 예전엔 하나뿐이라, 대화 사이에 다른 요청이 하나만 끼어들어도(Open WebUI는 턴마다 제목·태그 생성
+        # 요청을 따로 보낸다) 다음 턴이 기록 전체를 다시 계산했다(1.2B · 기록 1,000토큰: 0.23초 → 1.39초).
+        # 슬롯 하나는 1.2B bf16에서 100MB이고 처음 쓸 때 잡힌다.
+        # 캐시를 거친 logits는 fp32에서도 비트 단위로 같지는 않아(1e-7 수준) seed 샘플링이 드물게 다를 수
+        # 있다 — 완전한 재현이 필요하면 --no-prefix-cache.
+        self.caches = [model.new_cache() for _ in range(cache_slots)] if prefix_cache else []
+        self._used = [0] * len(self.caches)
+        self._clock = 0
+        self.cache = None  # 마지막 요청이 쓴 캐시 (진단·테스트용)
         self.device = model.tok_emb.weight.device
         self.stop_ids = [tok.special_tokens["<|im_end|>"], tok.special_tokens["<|eos|>"]]
 
+    def _pick_cache(self, ids):
+        """이 요청이 이어 가는 대화의 슬롯 — 슬롯에 든 토큰의 절반 이상이 공통 접두부인 슬롯 중 가장 긴 것.
+        그런 슬롯이 없으면(새 대화, 끼어든 요청) 가장 오래 안 쓴 슬롯을 쓴다. 대화 템플릿의 머리
+        ('<|im_start|>user\n')는 모든 요청에 공통이라, '가장 긴 공통 접두부'만 보면 끼어든 요청이 남의 대화를
+        지운다 (락 안에서 부른다)."""
+        if not self.caches:
+            return None
+        common = [c.common_prefix(ids) for c in self.caches]
+        mine = [i for i, c in enumerate(self.caches) if c.tokens and common[i] * 2 >= len(c.tokens)]
+        if mine:
+            best = max(mine, key=lambda i: (common[i], self._used[i]))
+        else:
+            best = min(range(len(self.caches)), key=self._used.__getitem__)
+        self._clock += 1
+        self._used[best] = self._clock
+        self.cache = self.caches[best]
+        return self.cache
+
     # ---------------- 요청 해석 ----------------
 
-    def sampling(self, req):
+    def sampling(self, req, chat=True):
         def num(key, default, lo, hi, cast=float):
             v = req.get(key, default)
             if v is None:
@@ -82,12 +121,26 @@ class Engine:
             stop = [stop]
         if not (isinstance(stop, list) and all(isinstance(s, str) and s for s in stop)):
             raise BadRequest("stop은 문자열 또는 문자열 목록이어야 합니다")
+        if len(stop) > 4:  # 예전엔 앞 4개만 쓰고 나머지를 말없이 버렸다 (OpenAI는 400)
+            raise BadRequest("stop은 4개까지입니다")
+        if req.get("stream") is not None and not isinstance(req["stream"], bool):
+            raise BadRequest("stream은 true/false여야 합니다")  # 문자열 "false"가 참으로 읽혔다
+        if req.get("n") not in (None, 1):
+            raise BadRequest("n은 1만 지원합니다 — 여러 답이 필요하면 seed를 바꿔 여러 번 요청하세요")
+        echo = req.get("echo", False)
+        if chat and echo or not isinstance(echo, bool):
+            raise BadRequest("echo는 /v1/completions에서 true/false로만 씁니다")
+        logprobs = self._logprobs_request(req, chat)
+        if (logprobs is not None or echo) and req.get("stream"):
+            raise BadRequest("logprobs · echo는 stream: false에서만 지원합니다")
         # OpenAI는 max_tokens 대신 max_completion_tokens를 쓰라고 하고, 새 클라이언트는 그것만 보낸다
         mt_key = "max_completion_tokens" if req.get("max_completion_tokens") is not None else "max_tokens"
         temperature = num("temperature", 0.7, 0.0, 5.0)
         return dict(
-            # 문맥 길이보다 큰 값은 거절하지 않고 맞춘다 — 실제 생성 길이는 남은 문맥이 정한다
-            max_tokens=min(L, num(mt_key, 256, 1, 1 << 20, int)),
+            # 문맥 길이보다 큰 값은 거절하지 않고 맞춘다 — 실제 생성 길이는 남은 문맥이 정한다.
+            # echo면 0도 받는다 (프롬프트의 로그확률만 — lm-eval-harness가 이렇게 채점한다)
+            max_tokens=min(L, num(mt_key, 256, 0 if echo else 1, 1 << 20, int)),
+            logprobs=logprobs, echo=echo,
             # 아주 작은 온도(1e-40 등)는 logits / T가 inf가 되어 샘플링이 죽는다 — greedy로 본다
             temperature=0.0 if temperature < 1e-4 else temperature,
             top_p=num("top_p", 0.95, 0.0, 1.0),
@@ -95,8 +148,28 @@ class Engine:
             min_p=num("min_p", 0.0, 0.0, 1.0),
             repetition_penalty=num("repetition_penalty", 1.0, 0.5, 3.0),
             seed=None if req.get("seed") is None else num("seed", 0, 0, 2**63 - 1, int),
-            stop=stop[:4],
+            stop=stop,
         )
+
+    @staticmethod
+    def _logprobs_request(req, chat):
+        """요청한 로그확률 → None(안 함) 또는 함께 돌려줄 상위 후보 수. chat: logprobs(bool) + top_logprobs(0~20),
+        completions: logprobs(정수 0~20, 예전 API)."""
+        lp, top = req.get("logprobs"), req.get("top_logprobs")
+        if chat:
+            if lp is not None and not isinstance(lp, bool):
+                raise BadRequest("logprobs는 true/false여야 합니다")
+            if top is not None:
+                if not lp:
+                    raise BadRequest("top_logprobs는 logprobs: true와 함께 씁니다")
+                if isinstance(top, bool) or not isinstance(top, int) or not 0 <= top <= TOP_LOGPROBS_MAX:
+                    raise BadRequest(f"top_logprobs는 0~{TOP_LOGPROBS_MAX} 정수여야 합니다")
+            return (top or 0) if lp else None
+        if lp is None:
+            return None
+        if isinstance(lp, bool) or not isinstance(lp, int) or not 0 <= lp <= TOP_LOGPROBS_MAX:
+            raise BadRequest(f"logprobs는 0~{TOP_LOGPROBS_MAX} 정수여야 합니다")
+        return lp
 
     def chat_prompt(self, req, max_tokens):
         msgs = req.get("messages")
@@ -104,9 +177,13 @@ class Engine:
             raise BadRequest("messages는 비어 있지 않은 목록이어야 합니다")
         clean = []
         for m in msgs:
-            if not isinstance(m, dict) or m.get("role") not in ROLES:
+            role = m.get("role") if isinstance(m, dict) else None
+            role = "system" if role == "developer" else role  # 새 OpenAI SDK·에이전트 프레임워크가 쓰는 이름
+            if role not in ROLES:
                 raise BadRequest(f"role은 {ROLES} 중 하나여야 합니다")
-            content = m.get("content", "")
+            content = m.get("content")
+            if content is None:  # OpenAI 형식에서 유효하다 (도구 호출 뒤의 assistant 등)
+                content = ""
             if isinstance(content, list):  # OpenAI의 [{type: text, text: ...}] 형식
                 texts = [p.get("text", "") for p in content if isinstance(p, dict)]
                 if not all(isinstance(t, str) for t in texts):
@@ -114,7 +191,7 @@ class Engine:
                 content = "".join(texts)
             if not isinstance(content, str):
                 raise BadRequest("content는 문자열이어야 합니다")
-            clean.append({"role": m["role"], "content": content})
+            clean.append({"role": role, "content": content})
         L = self.model.cfg.max_seq_len
         return fit_messages(self.tok, clean, max(L // 2, L - max_tokens))
 
@@ -122,20 +199,28 @@ class Engine:
         """텍스트 완성 프롬프트. 생성할 자리를 chat과 같은 규칙으로 남긴다 — 예전엔 늘 L-1토큰을
         남겨, 긴 프롬프트면 max_tokens와 무관하게 한 토큰만 생성했다."""
         prompt = req.get("prompt")
-        if isinstance(prompt, list) and len(prompt) == 1:
+        if isinstance(prompt, list) and len(prompt) == 1 and isinstance(prompt[0], (str, list)):
             prompt = prompt[0]
-        if not isinstance(prompt, str) or not prompt:
-            raise BadRequest("prompt는 비어 있지 않은 문자열이어야 합니다")
         L = self.model.cfg.max_seq_len
-        return self.tok.encode(nfc(prompt))[-max(L // 2, L - max_tokens):]
+        keep = max(L // 2, L - max_tokens)
+        # 토큰 id 목록도 받는다 (OpenAI API 형식 — lm-eval-harness가 미리 토큰화해 보낸다)
+        if isinstance(prompt, list) and prompt and all(isinstance(t, int) and not isinstance(t, bool) for t in prompt):
+            if not all(0 <= t < self.model.cfg.vocab_size for t in prompt):
+                raise BadRequest(f"prompt의 토큰 id는 0~{self.model.cfg.vocab_size - 1}이어야 합니다")
+            return prompt[-keep:]
+        if not isinstance(prompt, str) or not prompt:
+            raise BadRequest("prompt는 비어 있지 않은 문자열(또는 토큰 id 목록)이어야 합니다")
+        return self.tok.encode(nfc(prompt))[-keep:]
 
     # ---------------- 생성 ----------------
 
-    def stream(self, ids, p, chat=True):
+    def stream(self, ids, p, chat=True, logprobs=None):
         """텍스트 조각을 yield 하고, 끝에 (finish_reason, 생성 토큰 수, 캐시 재사용 토큰 수)를 반환한다.
 
         stop 문자열은 토큰 경계와 무관하게 나타나므로, 가장 긴 stop 길이-1 글자만큼은
         출력하지 않고 들고 있다가 stop이 아님이 확인되면 내보낸다.
+        logprobs(목록)를 주면 생성한 토큰마다 (id, 로그확률, 상위 후보[(id, 로그확률)])를 담는다 — 모델의 원래
+        분포(온도·필터 적용 전)의 로그확률이다.
         """
         stop_ids = self.stop_ids if chat else [self.tok.special_tokens["<|eos|>"]]
         gen = None
@@ -144,17 +229,27 @@ class Engine:
         hold = max((len(s) for s in p["stop"]), default=1) - 1
         dec = StreamDecoder(self.tok)
         buf, n, finish = "", 0, "length"
+        last = []
+        hook = None
+        if logprobs is not None:
+            def hook(logits):
+                last[:] = [F.log_softmax(logits[0].float(), dim=-1)]
+        if p["max_tokens"] == 0:  # echo로 프롬프트만 채점하는 요청
+            return "length", 0, 0
         with self.lock:
+            cache = self._pick_cache(ids)
             for t in self.model.generate_stream(
                     torch.tensor([ids], device=self.device), p["max_tokens"], p["temperature"],
                     p["top_p"], top_k=p["top_k"], min_p=p["min_p"],
                     repetition_penalty=p["repetition_penalty"], stop_ids=stop_ids, generator=gen,
-                    cache=self.cache):
+                    cache=cache, logits_hook=hook):
                 n += 1
                 tid = int(t)
                 if tid in stop_ids:
                     finish = "stop"
                     break
+                if logprobs is not None:
+                    logprobs.append(_token_logprob(last[0], tid, p["logprobs"]))
                 buf += dec.push(tid)
                 hit = min((buf.find(s) for s in p["stop"] if s in buf), default=-1)
                 if hit >= 0:
@@ -164,21 +259,71 @@ class Engine:
                     yield buf[: len(buf) - hold]
                     buf = buf[len(buf) - hold:]
             # 재사용한 프롬프트 토큰 수는 락 안에서 읽는다 (다음 요청이 캐시를 바꾸기 전에)
-            cached = self.cache.reused if self.cache is not None else 0
+            cached = cache.reused if cache is not None else 0
         if finish == "length":
             buf += dec.flush()
         if buf:
             yield buf
         return finish, n, cached
 
-    def complete(self, ids, p, chat=True):
-        it = self.stream(ids, p, chat)
+    def complete(self, ids, p, chat=True, logprobs=None):
+        it = self.stream(ids, p, chat, logprobs)
         pieces = []
         while True:
             try:
                 pieces.append(next(it))
             except StopIteration as e:
                 return "".join(pieces), *e.value
+
+    @torch.no_grad()
+    def prompt_logprobs(self, ids, top):
+        """프롬프트 토큰마다 앞 문맥에서의 로그확률 (첫 토큰은 None) — /v1/completions의 echo.
+        위치를 나눠 lm_head를 건다 (64K vocab logits를 2048위치 한 번에 만들면 512MB다)."""
+        out = [(ids[0], None, [])]  # 첫 토큰은 앞 문맥이 없다 (OpenAI도 None)
+        with self.lock:
+            x = torch.tensor([ids], device=self.device)
+            h = self.model.hidden_states(x)[0]
+            for s in range(0, len(ids) - 1, 256):
+                lp = F.log_softmax(self.model.lm_head(h[s:min(s + 256, len(ids) - 1)]).float(), dim=-1)
+                out += [_token_logprob(row, ids[s + 1 + j], top) for j, row in enumerate(lp)]
+        return out
+
+
+def _token_logprob(lp, tid, top):
+    """로그확률 벡터(V,) → (토큰, 로그확률, 상위 top개 [(토큰, 로그확률)])."""
+    alts = []
+    if top:
+        v, i = torch.topk(lp, top)
+        alts = list(zip(i.tolist(), v.tolist()))
+    return tid, float(lp[tid]), alts
+
+
+def _token_text(tok, tid):
+    """토큰 하나의 문자열과 바이트 (byte-level BPE 토큰은 글자 중간에서 끊길 수 있어 bytes도 준다)."""
+    # 토크나이저에 없는 id(모델 vocab이 더 큰 경우의 빈 자리)는 빈 문자열로
+    b = tok.id_to_special[tid].encode("utf-8") if tid in tok.id_to_special else tok.vocab.get(tid, b"")
+    return b.decode("utf-8", errors="replace"), list(b)
+
+
+def chat_logprobs(tok, entries):
+    """OpenAI chat 형식: {"content": [{token, logprob, bytes, top_logprobs: [...]}, ...]}."""
+    def one(tid, lp):
+        text, b = _token_text(tok, tid)
+        return {"token": text, "logprob": lp, "bytes": b}
+    return {"content": [{**one(t, lp), "top_logprobs": [one(a, alp) for a, alp in alts]} for t, lp, alts in entries]}
+
+
+def completion_logprobs(tok, entries, start=0):
+    """예전 completions 형식: tokens · token_logprobs · top_logprobs · text_offset."""
+    tokens, offsets, pos = [], [], start
+    for t, _, _ in entries:
+        text = _token_text(tok, t)[0]
+        tokens.append(text)
+        offsets.append(pos)
+        pos += len(text)
+    return {"tokens": tokens, "token_logprobs": [e[1] for e in entries],
+            "top_logprobs": [None if e[1] is None else {_token_text(tok, a)[0]: alp for a, alp in e[2]}
+                             for e in entries], "text_offset": offsets}
 
 
 def usage(prompt_tokens, completion_tokens, cached_tokens):
@@ -188,7 +333,10 @@ def usage(prompt_tokens, completion_tokens, cached_tokens):
             "prompt_tokens_details": {"cached_tokens": cached_tokens}}
 
 
-def make_handler(engine: Engine, verbose=False):
+def make_handler(engine: Engine, verbose=False, api_key=None, cors_origin=None):
+    get_routes = {"/", "/index.html", "/health", "/v1/models"}
+    post_routes = {"/v1/chat/completions": True, "/v1/completions": False}
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "bebut"
         protocol_version = "HTTP/1.1"
@@ -212,10 +360,38 @@ def make_handler(engine: Engine, verbose=False):
             self._json(code, {"error": {"message": msg, "type": etype, "code": None}})
 
         def _cors(self):
-            self.send_header("Access-Control-Allow-Origin", "*")
+            if not cors_origin:  # 기본: 다른 출처의 브라우저 페이지에 열지 않는다 (같은 출처의 웹 UI는 상관없다)
+                return
+            self.send_header("Access-Control-Allow-Origin", cors_origin)
             # 브라우저가 요청한 헤더를 그대로 허락한다 — openai JS SDK는 X-Stainless-* 헤더도 보낸다
             asked = self.headers.get("Access-Control-Request-Headers")
             self.send_header("Access-Control-Allow-Headers", asked or "Content-Type, Authorization")
+
+        def _route(self):
+            """쿼리 문자열과 끝의 /를 뗀 경로 (예전엔 ?api-version=… 이나 /가 붙으면 404였다)."""
+            return urlsplit(self.path).path.rstrip("/") or "/"
+
+        def _authorized(self, path):
+            """--api-key가 있으면 /v1/*는 Bearer 키가 맞아야 한다 (상수 시간 비교)."""
+            if not api_key or not path.startswith("/v1/"):
+                return True
+            got = self.headers.get("Authorization", "")
+            if got.startswith("Bearer ") and hmac.compare_digest(got[7:].encode(), api_key.encode()):
+                return True
+            self._json(401, {"error": {"message": "API 키가 없거나 틀렸습니다 (Authorization: Bearer <키>)",
+                                       "type": "invalid_request_error", "code": "invalid_api_key"}})
+            return False
+
+        def _method_not_allowed(self, allow):
+            body = json.dumps({"error": {"message": f"이 경로는 {allow}만 받습니다", "type": "invalid_request_error",
+                                         "code": None}}, ensure_ascii=False).encode()
+            self.send_response(405)
+            self.send_header("Allow", allow)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self._cors()
+            self.end_headers()
+            self.wfile.write(body)
 
         def _sse_start(self):
             self.send_response(200)
@@ -240,8 +416,20 @@ def make_handler(engine: Engine, verbose=False):
             self.send_header("Content-Length", "0")
             self.end_headers()
 
+        def do_HEAD(self):  # 상태 확인용 — 본문 없이 GET과 같은 상태 코드
+            path = self._route()
+            ok = path in get_routes or path.startswith("/v1/models/")
+            self.send_response(200 if ok else 404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_GET(self):
-            if self.path in ("/", "/index.html"):
+            path = self._route()
+            if not self._authorized(path):
+                return
+            if path in post_routes:
+                return self._method_not_allowed("POST")
+            if path in ("/", "/index.html"):
                 try:
                     body = open(UI_PATH, "rb").read()
                 except OSError:
@@ -251,15 +439,21 @@ def make_handler(engine: Engine, verbose=False):
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
-            elif self.path == "/health":
+            elif path == "/health":
                 self._json(200, {"status": "ok", "model": engine.name})
-            elif self.path == "/v1/models":
-                cfg = engine.model.cfg
-                self._json(200, {"object": "list", "data": [{
-                    "id": engine.name, "object": "model", "created": 0, "owned_by": "bebut",
-                    "context_length": cfg.max_seq_len}]})
+            elif path == "/v1/models":
+                self._json(200, {"object": "list", "data": [self._model_card()]})
+            elif path.startswith("/v1/models/"):  # client.models.retrieve(이름)
+                name = path[len("/v1/models/"):]
+                if name != engine.name:
+                    return self._error(404, f"없는 모델: {name}")
+                self._json(200, self._model_card())
             else:
                 self._error(404, f"없는 경로: {self.path}")
+
+        def _model_card(self):
+            return {"id": engine.name, "object": "model", "created": 0, "owned_by": "bebut",
+                    "context_length": engine.model.cfg.max_seq_len}
 
         def do_POST(self):
             # 본문은 경로와 무관하게 먼저 읽는다. 안 읽고 응답하면 keep-alive 연결에 남은
@@ -277,19 +471,24 @@ def make_handler(engine: Engine, verbose=False):
                 self.close_connection = True
                 return self._error(413 if n > MAX_BODY else 400, "Content-Length가 잘못됐거나 너무 큽니다")
             raw = self.rfile.read(n)
-            routes = {"/v1/chat/completions": True, "/v1/completions": False}
-            if self.path not in routes:
+            path = self._route()
+            if not self._authorized(path):
+                return
+            if path in get_routes or path.startswith("/v1/models/"):
+                return self._method_not_allowed("GET")
+            if path not in post_routes:
                 return self._error(404, f"없는 경로: {self.path}")
-            chat = routes[self.path]
+            chat = post_routes[path]
             try:
                 req = json.loads(raw or b"{}")
                 if not isinstance(req, dict):
                     raise BadRequest("JSON 객체를 보내야 합니다")
                 if not isinstance(req.get("stream_options") or {}, dict):
                     raise BadRequest("stream_options는 객체여야 합니다")
-                p = engine.sampling(req)
+                p = engine.sampling(req, chat)
                 ids = (engine.chat_prompt if chat else engine.text_prompt)(req, p["max_tokens"])
-            except (json.JSONDecodeError, UnicodeDecodeError):
+            except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+                # RecursionError: 아주 깊게 중첩된 JSON — 예전엔 핸들러가 죽어 응답 없이 연결이 끊겼다
                 return self._error(400, "UTF-8 JSON 형식이 아닙니다")
             except (BadRequest, ValueError) as e:  # ValueError: 프롬프트를 만들 수 없는 요청 (예: 예산 초과)
                 return self._error(400, str(e))
@@ -338,22 +537,28 @@ def make_handler(engine: Engine, verbose=False):
                         pass
                 return
 
+            entries = [] if p["logprobs"] is not None else None
             try:
-                text, finish, n_out, cached = engine.complete(ids, p, chat)
+                text, finish, n_out, cached = engine.complete(ids, p, chat, entries)
+                echoed = engine.prompt_logprobs(ids, p["logprobs"]) if p["echo"] and entries is not None else None
             except Exception as e:  # 예전엔 핸들러가 죽어 응답 없이 연결이 끊겼다
                 print(f"생성 중 오류: {type(e).__name__}: {e}", flush=True)
                 return self._error(500, f"생성 중 오류: {type(e).__name__}", "server_error")
-            choice = ({"index": 0, "message": {"role": "assistant", "content": text},
-                       "finish_reason": finish} if chat
-                      else {"index": 0, "text": text, "finish_reason": finish})
+            if chat:
+                choice = {"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": finish,
+                          "logprobs": chat_logprobs(engine.tok, entries) if entries is not None else None}
+            else:
+                prompt_text = engine.tok.decode(ids) if p["echo"] else ""
+                lp = completion_logprobs(engine.tok, (echoed or []) + entries) if entries is not None else None
+                choice = {"index": 0, "text": prompt_text + text, "finish_reason": finish, "logprobs": lp}
             self._json(200, {**base, "object": obj, "choices": [choice],
                              "usage": usage(len(ids), n_out, cached)})
 
     return Handler
 
 
-def make_server(engine, host="127.0.0.1", port=8000, verbose=False):
-    return ThreadingHTTPServer((host, port), make_handler(engine, verbose))
+def make_server(engine, host="127.0.0.1", port=8000, verbose=False, api_key=None, cors_origin=None):
+    return ThreadingHTTPServer((host, port), make_handler(engine, verbose, api_key, cors_origin))
 
 
 def main():
@@ -368,19 +573,25 @@ def main():
     ap.add_argument("--dtype", choices=["auto", "fp32", "bf16"], default="auto")
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--no-prefix-cache", action="store_true",
-                    help="요청 사이 KV 캐시 재사용 끄기 (bf16에서 seed 재현이 꼭 필요할 때)")
+                    help="요청 사이 KV 캐시 재사용 끄기 (seed 샘플링을 비트 단위로 재현해야 할 때)")
+    ap.add_argument("--cache-slots", type=int, default=4,
+                    help="대화별로 따로 둘 프리픽스 캐시 수 (끼어든 요청이 다른 대화의 캐시를 지우지 않게)")
+    ap.add_argument("--api-key", default=os.environ.get("BEBUT_API_KEY"),
+                    help="주면 /v1/* 요청에 'Authorization: Bearer <키>'가 있어야 한다 (환경변수 BEBUT_API_KEY)")
+    ap.add_argument("--cors-origin", default=None,
+                    help="다른 출처의 브라우저 페이지에 열 때 그 출처 (예: http://localhost:3000, 모두는 '*')")
     args = ap.parse_args()
 
     device = pick_device(args.device)
     dtype = {"auto": None, "fp32": torch.float32, "bf16": torch.bfloat16}[args.dtype]
     model, tok = load_model(args.ckpt, args.tokenizer, device, dtype)
     name = args.name or f"bebut-{model.meta.get('config', 'model')}"
-    srv = make_server(Engine(model, tok, name, prefix_cache=not args.no_prefix_cache),
-                      args.host, args.port, args.verbose)
+    srv = make_server(Engine(model, tok, name, prefix_cache=not args.no_prefix_cache, cache_slots=args.cache_slots),
+                      args.host, args.port, args.verbose, args.api_key, args.cors_origin)
     print(f"{name} 서빙 중 — http://{args.host}:{args.port}  (device {device}, "
           f"{next(model.parameters()).dtype}) | Ctrl+C 종료", flush=True)
-    if args.host not in ("127.0.0.1", "localhost"):
-        print("경고: 인증 없는 서버를 외부에 열었습니다", flush=True)
+    if args.host not in ("127.0.0.1", "localhost") and not args.api_key:
+        print("경고: 인증 없는 서버를 외부에 열었습니다 — --api-key를 주세요", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

@@ -279,12 +279,21 @@ def test_chunked_body_is_refused_with_one_response(server):
     assert data.count(b"HTTP/1.") == 1 and b" 411 " in data.split(b"\r\n")[0]
 
 
-def test_cors_preflight_echoes_requested_headers(server):
-    c = http.client.HTTPConnection("127.0.0.1", server, timeout=10)
-    c.request("OPTIONS", "/v1/chat/completions", headers={
-        "Origin": "http://example.com", "Access-Control-Request-Method": "POST",
-        "Access-Control-Request-Headers": "content-type, x-stainless-os, x-stainless-lang"})
-    r = c.getresponse()
-    r.read()
-    assert r.status == 204 and "x-stainless-os" in r.getheader("Access-Control-Allow-Headers")
-    c.close()
+def test_cors_preflight_echoes_requested_headers(tiny_tok):
+    """--cors-origin을 주면 그 출처에 열고 요청한 헤더를 허락한다 (openai JS SDK는 X-Stainless-*도 보낸다)."""
+    srv = make_server(Engine(make_model(vocab_size=1024, max_seq_len=128), tiny_tok, "tiny"), "127.0.0.1", 0,
+                      cors_origin="http://example.com")
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+        c.request("OPTIONS", "/v1/chat/completions", headers={
+            "Origin": "http://example.com", "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type, x-stainless-os, x-stainless-lang"})
+        r = c.getresponse()
+        r.read()
+        assert r.status == 204 and "x-stainless-os" in r.getheader("Access-Control-Allow-Headers")
+        assert r.getheader("Access-Control-Allow-Origin") == "http://example.com"
+        c.close()
+    finally:
+        srv.shutdown()
+        srv.server_close()
