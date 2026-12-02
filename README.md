@@ -222,8 +222,9 @@ python -m tokenizer.test_bpe      # BPE 왕복·압축률
 python test_model.py              # attention 일치, 초기 loss=ln(V), 오버핏, KV 캐시, 청크 CE
 pip install pytest && python -m pytest   # 추론·채점·재개·SFT·DPO·서버 e2e 등 (CPU 1분)
 
-# 1) 토크나이저 (약 20분, CPU 다중코어)
-python -m tokenizer.train_tokenizer --sample-mb 500 --vocab-size 65536
+# 1) 토크나이저 (약 20분, CPU 다중코어) — 학습된 tokenizer/tokenizer.json이 저장소에 있어 이미 있으면
+#    덮어쓰지 않는다. 처음부터 다시 만들 때만 --overwrite (그러면 예전 shard·체크포인트와 짝이 깨진다)
+python -m tokenizer.train_tokenizer --sample-mb 500 --vocab-size 65536 --overwrite
 
 # 2) 데이터 (약 2시간, 디스크 45GB)
 python -m data.prepare --tokens 26e9 --workers 40
