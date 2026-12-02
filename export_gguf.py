@@ -28,9 +28,14 @@ q/k 행 재배열이 필요하다 — export_hf.convert_state_dict를 그대로 
 둔다 — 출력층과 가중치를 공유해서 양자화 오차가 logit에 바로 드러나는 텐서다(llama.cpp도 이
 텐서는 더 높은 정밀도로 남긴다). 1.2B 기준 f16 2.4GB · q8_0 1.28GB · q4_0 0.74GB.
 
+--type q4_k_m | q5_k_m | q6_k: llama.cpp의 K-양자화. 이 저장소가 직접 구현하지 않고, F16으로 쓴 뒤
+llama-cpp-python의 양자화기(llama_model_quantize)로 바꾼다 — llama-cpp-python이 있어야 한다.
+주의: bebut-1.2B는 ffn_dim이 5,504라 256(K 블록)으로 나눠지지 않아, ffn_down은 K-양자화 대신
+Q5_0(q4_k_m) · Q5_1(q5_k_m) · Q8_0(q6_k)이 된다 — 크기·품질이 아래 1.7B 측정과 조금 다르다.
+
 품질: 구조가 같은 학습된 1.7B 모델에서 잰 perplexity 변화는 f16 ±0.00% · q8_0 +0.28% · q4_0 +12.9%
-(docs/INFERENCE.md, evals/quant_quality.py). 기본 권장은 q8_0이고, 더 작은 파일이 필요하면 f16으로
-내보낸 뒤 llama.cpp의 llama-quantize로 K-양자화(Q6_K · Q5_K_M)를 만드는 편이 q4_0보다 낫다.
+· q4_k_m +8.8% (docs/INFERENCE.md, evals/quant_quality.py). 기본 권장은 q8_0이고, 더 작은 파일이
+필요하면 q4_0보다 q6_k · q5_k_m · q4_k_m이 낫다.
 """
 
 import argparse
@@ -61,6 +66,10 @@ QTYPES = {  # --type → (2차원 텐서의 ggml 타입, general.file_type)
     "q8_0": (GGML_Q8_0, 7),
     "q4_0": (GGML_Q4_0, 2),
 }
+LLAMA_QTYPES = ("q4_k_m", "q5_k_m", "q6_k")  # llama.cpp 양자화기로 만드는 형식 (F16을 거친다)
+# sample.py · serve.py 기본값. 적지 않으면 Ollama는 top_k 40 · repeat_penalty 1.1, llama-server는
+# top_k 40 · min_p 0.05를 쓴다 — 반복 벌점은 프롬프트의 <|im_end|>까지 벌해 답이 길어진다(model.py)
+SAMPLING = {"temperature": 0.7, "top_p": 0.95, "top_k": 0, "min_p": 0.0, "repeat_penalty": 1.0}
 Q8_BLOCK = 32  # Q8_0 · Q4_0 모두 32개 값이 한 블록
 TOKEN_NORMAL, TOKEN_CONTROL, TOKEN_UNUSED = 1, 3, 5
 
@@ -81,6 +90,10 @@ def u32(v):
 
 def f32(v):
     return _V(_F32, float(v))
+
+
+def i32(v):
+    return _V(_I32, int(v))
 
 
 def boolean(v):
@@ -325,6 +338,12 @@ def model_metadata(cfg, name: str, qtype: str) -> dict:
         f"{arch}.attention.value_length": u32(hd),
         f"{arch}.rope.freq_base": f32(cfg.rope_theta),
         f"{arch}.attention.layer_norm_rms_epsilon": f32(cfg.norm_eps),
+        # 권장 샘플링 (llama.cpp가 읽는 기본값)
+        "general.sampling.temp": f32(SAMPLING["temperature"]),
+        "general.sampling.top_p": f32(SAMPLING["top_p"]),
+        "general.sampling.top_k": i32(SAMPLING["top_k"]),
+        "general.sampling.min_p": f32(SAMPLING["min_p"]),
+        "general.sampling.penalty_repeat": f32(SAMPLING["repeat_penalty"]),
     }
 
 
@@ -346,9 +365,8 @@ def modelfile(gguf_filename: str, cfg) -> str:
         f'TEMPLATE """{OLLAMA_TEMPLATE}"""\n\n'
         'PARAMETER stop "<|im_end|>"\n'
         'PARAMETER stop "<|eos|>"\n'
-        "PARAMETER temperature 0.7\n"
-        "PARAMETER top_p 0.95\n"
-        f"PARAMETER num_ctx {cfg.max_seq_len}\n"
+        + "".join(f"PARAMETER {k} {v:g}\n" for k, v in SAMPLING.items())
+        + f"PARAMETER num_ctx {cfg.max_seq_len}\n"
     )
 
 
@@ -394,12 +412,41 @@ def write_gguf(path: str, metadata: dict, tensors: dict[str, torch.Tensor], qtyp
     os.replace(tmp, path)  # 원자적 저장 — 중간에 끊겨도 깨진 파일이 남지 않는다
 
 
+def llama_quantize(src, dst, ftype, threads=None):
+    """llama.cpp 자체 양자화기로 GGUF(src, F16)를 ftype(예: "q4_k_m")으로 다시 양자화해 dst에 쓴다."""
+    import ctypes
+
+    try:
+        import llama_cpp
+    except ImportError as e:
+        raise SystemExit(f"--type {ftype}에는 llama-cpp-python이 필요합니다: pip install llama-cpp-python") from e
+    params = llama_cpp.llama_model_quantize_default_params()
+    params.ftype = getattr(llama_cpp, f"LLAMA_FTYPE_MOSTLY_{ftype.upper()}")
+    params.nthread = threads or os.cpu_count() or 1
+    if llama_cpp.llama_model_quantize(src.encode(), dst.encode(), ctypes.byref(params)) != 0:
+        raise RuntimeError(f"llama.cpp 양자화 실패: {ftype}")
+    return dst
+
+
 def export_gguf(state_dict: dict[str, torch.Tensor], model_cfg, tokenizer: ByteBPETokenizer,
                 out_path: str, qtype: str = "f16", chat: bool = True, name: str = "bebut",
                 write_modelfile: bool = True) -> str:
     """state_dict를 GGUF 한 파일로 내보낸다. 같은 디렉토리에 Ollama Modelfile도 쓴다."""
+    if qtype in LLAMA_QTYPES:  # F16으로 쓰고 llama.cpp 양자화기로 바꾼다
+        tmp = out_path + ".f16.tmp"
+        try:
+            export_gguf(state_dict, model_cfg, tokenizer, tmp, "f16", chat, name, write_modelfile=False)
+            llama_quantize(tmp, out_path, qtype)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        if write_modelfile:
+            with open(os.path.join(os.path.dirname(os.path.abspath(out_path)), "Modelfile"), "w",
+                      encoding="utf-8") as f:
+                f.write(modelfile(os.path.basename(out_path), model_cfg))
+        return out_path
     if qtype not in QTYPES:
-        raise ValueError(f"type은 {list(QTYPES)} 중 하나: {qtype}")
+        raise ValueError(f"type은 {list(QTYPES) + list(LLAMA_QTYPES)} 중 하나: {qtype}")
     hf = convert_state_dict(state_dict, model_cfg)  # RoPE 재배열 + 이름 정리 (HF 내보내기와 공유)
     tensors = {gguf_name(k): v for k, v in hf.items()}
     metadata = {**model_metadata(model_cfg, name, qtype),
@@ -418,7 +465,8 @@ def main():
     ap.add_argument("--ckpt", required=True)
     ap.add_argument("--out", required=True, help="출력 .gguf 경로 (같은 폴더에 Modelfile도 생긴다)")
     ap.add_argument("--tokenizer", default="tokenizer/tokenizer.json")
-    ap.add_argument("--type", choices=list(QTYPES), default="q8_0")
+    ap.add_argument("--type", choices=list(QTYPES) + list(LLAMA_QTYPES), default="q8_0",
+                    help="q4_k_m · q5_k_m · q6_k는 llama-cpp-python이 필요하다")
     ap.add_argument("--name", default=None, help="general.name (기본: 체크포인트 config 이름)")
     ap.add_argument("--chat", action=argparse.BooleanOptionalAction, default=None,
                     help="eos를 <|im_end|>로 둘지 (기본: SFT·DPO 체크포인트면 켬)")

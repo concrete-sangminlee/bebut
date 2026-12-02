@@ -27,7 +27,6 @@ llama-cpp-python · transformers · safetensors가 필요하다 (저장소 의�
 """
 
 import argparse
-import ctypes
 import gc
 import importlib
 import json
@@ -41,7 +40,7 @@ import torch
 import torch.nn.functional as F
 
 from export_gguf import (GGML_Q4_0, GGML_Q8_0, QTYPES, QUANT_CHUNK, _ggml_type_for, dequantize_q4_0,
-                         dequantize_q8_0, export_gguf, quantize_q4_0, quantize_q8_0)
+                         dequantize_q8_0, export_gguf, llama_quantize, quantize_q4_0, quantize_q8_0)
 from export_hf import import_state_dict, model_config_from_hf
 from model import GPT
 from tokenizer.bpe import ByteBPETokenizer
@@ -150,18 +149,6 @@ def check_llama_types(types):
     bad = [t for t in types if t.lower() not in known]
     if bad:
         raise SystemExit(f"llama.cpp가 모르는 형식: {bad} (가능: {' '.join(known)})")
-
-
-def llama_quantize(src, dst, ftype, threads):
-    """llama.cpp 자체 양자화기로 GGUF(src, F16)를 ftype(예: "q4_k_m")으로 다시 양자화해 dst에 쓴다."""
-    import llama_cpp
-
-    params = llama_cpp.llama_model_quantize_default_params()
-    params.ftype = getattr(llama_cpp, f"LLAMA_FTYPE_MOSTLY_{ftype.upper()}")
-    params.nthread = threads
-    if llama_cpp.llama_model_quantize(src.encode(), dst.encode(), ctypes.byref(params)) != 0:
-        raise RuntimeError(f"llama.cpp 양자화 실패: {ftype}")
-    return dst
 
 
 def load_hf_model(repo, max_seq_len):

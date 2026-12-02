@@ -240,3 +240,31 @@ def test_load_checkpoint_mmap_returns_same_weights(tmp_path):
     legacy = tmp_path / "legacy.pt"  # zip이 아닌 예전 형식은 mmap 없이 읽는다
     torch.save({"model": m.state_dict(), "step": 1}, legacy, _use_new_zipfile_serialization=False)
     assert torch.equal(load_checkpoint(str(legacy))["model"]["tok_emb.weight"], m.state_dict()["tok_emb.weight"])
+
+
+class _Payload:
+    """unpickle하면 표지 파일을 만든다 — 악성 체크포인트 흉내."""
+
+    def __init__(self, marker):
+        self.marker = marker
+
+    def __reduce__(self):
+        return (open, (self.marker, "w"))
+
+
+def test_load_checkpoint_refuses_pickled_code(tmp_path, monkeypatch):
+    """예전엔 weights_only=True가 실패하면 경고만 찍고 weights_only=False로 다시 읽어 파일 안의 코드가
+    실행됐다 (serve.py · eval_milestones.py가 받은 .pt를 열면). 이제는 거절하고, 명시적으로 켤 때만 연다."""
+    import pickle
+
+    from sample import load_checkpoint
+
+    marker = tmp_path / "executed"
+    path = tmp_path / "evil.pt"
+    torch.save({"model": {}, "step": 1, "x": _Payload(str(marker))}, path)
+    monkeypatch.delenv("BEBUT_UNSAFE_LOAD", raising=False)
+    with pytest.raises(pickle.UnpicklingError, match="BEBUT_UNSAFE_LOAD"):
+        load_checkpoint(str(path))
+    assert not marker.exists()
+    monkeypatch.setenv("BEBUT_UNSAFE_LOAD", "1")
+    assert load_checkpoint(str(path))["step"] == 1 and marker.exists()

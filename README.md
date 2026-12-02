@@ -272,7 +272,7 @@ sample.py                생성 / --chat 스트리밍 대화
 serve.py, web/           OpenAI 호환 API 서버 + 웹 채팅 UI (표준 라이브러리)
 dpo.py                   DPO 선호 학습 (참조 모델 고정, 응답 토큰 로그확률, --resume)
 export_hf.py             HuggingFace(Qwen3) 형식 내보내기 (+ 반대 방향: Qwen3 가중치 읽기)
-export_gguf.py           GGUF(llama.cpp·Ollama) 내보내기 — F32 · F16 · Q8_0 · Q4_0 + Modelfile
+export_gguf.py           GGUF(llama.cpp·Ollama) 내보내기 — F32 · F16 · Q8_0 · Q4_0 (+ llama.cpp로 K-양자화) + Modelfile
 eval.py                  perplexity + KOBEST (선택지 경계 정확 채점, 비조건부 정규화, 예측 쏠림 감지)
 final_eval.py            사전학습 최종 평가 (annealing 전/후 비교)
 sft_eval.py              SFT 평가 (자체 문항 + KOBEST)

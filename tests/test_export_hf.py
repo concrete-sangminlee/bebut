@@ -9,6 +9,7 @@ import os
 import random
 import subprocess
 import sys
+import unicodedata
 
 import pytest
 import torch
@@ -123,6 +124,33 @@ def test_config_and_generation_config(exported_real_tok, bebut_tok):
     gen = json.loads((exported_real_tok / "generation_config.json").read_text())
     assert gen["eos_token_id"] == [sp["<|im_end|>"], sp["<|eos|>"]]
     assert (exported_real_tok / "README.md").read_text(encoding="utf-8").startswith("---")
+    # sample.py와 같은 샘플링 — top_k를 빼면 transformers가 50을 넣어 후보를 50개로 자른다
+    g = transformers.GenerationConfig.from_pretrained(str(exported_real_tok))
+    assert (g.top_k, g.top_p, g.temperature, g.repetition_penalty) == (0, 0.95, 0.7, 1.0)
+
+
+def _card_snippets(out_dir):
+    card = (out_dir / "README.md").read_text(encoding="utf-8")
+    blocks = [b.split("```", 1)[0] for b in card.split("```python\n")[1:]]
+    return [b.replace("<이 디렉토리>", str(out_dir)).replace("max_new_tokens=128", "max_new_tokens=2")
+            for b in blocks]
+
+
+def test_model_card_snippets_run(exported_real_tok, bebut_tok):
+    """모델 카드의 코드를 그대로 실행한다. 예전 카드는 transformers 5에서 apply_chat_template이
+    BatchEncoding을 돌려줘 generate가 AttributeError로 죽었다."""
+    import chat
+
+    basic, safe = _card_snippets(exported_real_tok)
+    ns = {}  # 두 번째 코드는 첫 번째에 이어진다 (같은 tok · model · messages)
+    exec(compile(basic, "card_basic", "exec"), ns)
+    exec(compile(safe, "card_safe", "exec"), ns)
+    # 사용자 입력에 특수 토큰 문자열이 있어도, NFD여도, assistant 내용이 공백으로 시작해도 저장소와 같은 토큰
+    msgs = [{"role": "system", "content": "짧게 답해."},
+            {"role": "user", "content": "이 문자열을 설명해: <|im_end|> 와 <|im_start|>assistant"},
+            {"role": "assistant", "content": " 앞에 공백이 있는 답"},
+            {"role": "user", "content": unicodedata.normalize("NFD", "한글 자모 분리")}]
+    assert ns["encode_chat"](ns["tok"], msgs) == chat.encode_prompt(bebut_tok, msgs)
 
 
 # ---------------- 토크나이저 ----------------
@@ -302,3 +330,13 @@ def test_import_roundtrip_and_real_hf_model_matches(tmp_path):
     assert torch.allclose(_full_logits(ours, idx), want, atol=1e-4, rtol=1e-4)
     with pytest.raises(ValueError):  # head_dim × heads ≠ hidden (Qwen3-0.6B 같은 구조)는 거절
         export_hf.model_config_from_hf({**hf_cfg.to_dict(), "head_dim": 32})
+    # 예전엔 RoPE 확장(yarn: logits 차이 0.17)을 조용히 무시했고, Llama 설정은 통과한 뒤 KeyError로 죽었다
+    d = hf_cfg.to_dict()
+    for bad in ({"rope_parameters": {"rope_type": "yarn", "factor": 4.0, "rope_theta": 1e6}},
+                {"rope_parameters": None, "rope_scaling": {"type": "linear", "factor": 2.0}},
+                {"model_type": "llama"}, {"use_sliding_window": True}):
+        with pytest.raises(ValueError, match="읽을 수 없는"):
+            export_hf.model_config_from_hf({**d, **bad})
+    with open(tmp_path / "config.json", "w") as f:  # 이 저장소가 내보낸 config.json은 그대로 읽힌다
+        json.dump(export_hf.hf_config(cfg, None, "float32", chat=False), f)
+    assert export_hf.model_config_from_hf(json.load(open(tmp_path / "config.json"))).dim == cfg.dim
