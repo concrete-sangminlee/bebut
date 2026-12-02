@@ -8,6 +8,7 @@ llama.cpp 비교는 KV 캐시를 F32로 둔다(type_k/type_v=0). 기본값 F16 �
 logits를 ~5e-3(상대) 흔들어서, 내보내기 오류와 캐시 반올림을 구분할 수 없다.
 """
 
+import functools
 import json
 import os
 import random
@@ -68,6 +69,12 @@ def exported(tmp_path_factory, model, real_tok):
     return paths
 
 
+@functools.lru_cache(maxsize=None)
+def _reader(path):
+    """GGUFReader는 6만 개짜리 vocab 배열을 읽느라 파일 하나에 2초 가까이 걸린다 — 모듈 안에서 한 번만."""
+    return gguf.GGUFReader(path)
+
+
 def _field(reader, key):
     return reader.fields[key].contents()
 
@@ -81,7 +88,7 @@ def _expected_tensors(model) -> dict[str, torch.Tensor]:
 
 
 def test_metadata(exported, real_tok):
-    r = gguf.GGUFReader(exported["f32"])
+    r = _reader(exported["f32"])
     sp = real_tok.special_tokens
     expect = {
         "general.architecture": "qwen3", "general.name": "bebut-test", "general.file_type": 0,
@@ -104,12 +111,12 @@ def test_metadata(exported, real_tok):
     assert _field(r, "general.sampling.top_k") == 0
     assert [_field(r, f"general.sampling.{k}") for k in ("temp", "top_p", "min_p", "penalty_repeat")] == \
         pytest.approx([0.7, 0.95, 0.0, 1.0])
-    file_types = {q: _field(gguf.GGUFReader(p), "general.file_type") for q, p in exported.items()}
+    file_types = {q: _field(_reader(p), "general.file_type") for q, p in exported.items()}
     assert file_types == {"f32": 0, "f16": 1, "bf16": 32, "q8_0": 7, "q4_0": 2}
 
 
 def test_vocab_arrays(exported, real_tok):
-    r = gguf.GGUFReader(exported["f32"])
+    r = _reader(exported["f32"])
     tokens, types = _field(r, "tokenizer.ggml.tokens"), _field(r, "tokenizer.ggml.token_type")
     merges = _field(r, "tokenizer.ggml.merges")
     b2u = export_hf.bytes_to_unicode()
@@ -126,7 +133,7 @@ def test_vocab_arrays(exported, real_tok):
 
 
 def test_tensor_layout(exported, model):
-    r = gguf.GGUFReader(exported["f32"])
+    r = _reader(exported["f32"])
     expected = _expected_tensors(model)
     names = {t.name for t in r.tensors}
     assert names == set(expected) and "output.weight" not in names  # 임베딩 공유
@@ -138,7 +145,7 @@ def test_tensor_layout(exported, model):
 @pytest.mark.parametrize("qtype,np_dtype,torch_dtype", [
     ("f32", "<f4", torch.float32), ("f16", "<f2", torch.float16), ("bf16", None, torch.bfloat16)])
 def test_float_data_bit_exact(exported, model, qtype, np_dtype, torch_dtype):
-    r = gguf.GGUFReader(exported[qtype])
+    r = _reader(exported[qtype])
     expected = _expected_tensors(model)
     for t in r.tensors:
         src = expected[t.name]
@@ -154,7 +161,7 @@ def test_float_data_bit_exact(exported, model, qtype, np_dtype, torch_dtype):
 
 def test_q8_0_matches_reference_quantizer(exported, model):
     """gguf-py에 들어 있는 llama.cpp 참조 구현과 바이트까지 같아야 한다."""
-    r = gguf.GGUFReader(exported["q8_0"])
+    r = _reader(exported["q8_0"])
     expected = _expected_tensors(model)
     for t in r.tensors:
         src = expected[t.name].float().numpy()
@@ -168,7 +175,7 @@ def test_q8_0_matches_reference_quantizer(exported, model):
 
 def test_q4_0_matches_reference_quantizer(exported, model):
     """Q4_0도 gguf-py의 참조 구현과 바이트까지 같다. 출력층과 공유하는 임베딩만 Q8_0으로 남긴다."""
-    r = gguf.GGUFReader(exported["q4_0"])
+    r = _reader(exported["q4_0"])
     expected = _expected_tensors(model)
     kinds = set()
     for t in r.tensors:

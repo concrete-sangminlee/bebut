@@ -175,3 +175,15 @@ def test_dpo_resume_is_bit_exact(tmp_path, tiny_tok):
         assert torch.equal(a["model"][k], b["model"][k]), k
     pat = r"epoch (\d) 종료 \| val loss ([0-9.]+) \| 보상 정확도 ([0-9.]+)"
     assert re.findall(pat, log) == re.findall(pat, full)[-len(re.findall(pat, log)):]
+
+    # 에폭 경계에서 끊어도 같다 (OPERATIONS가 SFT·DPO 둘 다 검증한다고 적은 경우 — 예전 테스트는 에폭 중간만 봤다).
+    # 학습 128쌍 ÷ 8쌍/step = 에폭당 16 step: 15는 에폭 끝 저장 직전, 16은 직후에 멈춘다
+    for stop, saved in ((15, False), (16, True)):
+        out = f"edge{stop}"
+        run(out, "--base", base, "--stop-after", str(stop))
+        assert os.path.exists(tmp_path / out / "ci_tiny_dpo" / "epoch0.pt") == saved
+        run(out, "--resume", str(tmp_path / out / "ci_tiny_dpo" / "resume.pt"))
+        for name in sorted(os.listdir(tmp_path / "full" / "ci_tiny_dpo")):
+            x = torch.load(tmp_path / "full" / "ci_tiny_dpo" / name)
+            y = torch.load(tmp_path / out / "ci_tiny_dpo" / name)
+            assert all(torch.equal(x["model"][k], y["model"][k]) for k in x["model"]), (stop, name)

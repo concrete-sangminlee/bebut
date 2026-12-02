@@ -10,6 +10,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+
+
+def pytest_configure(config):
+    """테스트는 저장소 루트에서 실행하는 스크립트(상대 경로 기본값, 하위 프로세스)를 다룬다. 예전엔 다른
+    폴더에서 pytest를 띄우면 9개가 FileNotFoundError 등으로 실패했다 — 어디서 띄워도 루트에서 돌게 한다."""
+    os.chdir(ROOT)
+
+
 from model import GPT, ModelConfig  # noqa: E402
 from tokenizer.bpe import ByteBPETokenizer  # noqa: E402
 

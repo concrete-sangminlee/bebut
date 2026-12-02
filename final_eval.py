@@ -12,7 +12,7 @@ annealing 직전(step 19,200)과 최종(latest) 모델을 같은 조건으로 �
   - 사실 정확도: 같은 프롬프트 10회 추출 빈도.
 
 사용:
-  python final_eval.py                                → logs/final_eval.json
+  python final_eval.py                                → logs/final_eval_v2.json (기준값 final_eval.json은 그대로)
   python final_eval.py --ckpts 최종=checkpoints/base_1b/latest.pt --out logs/final_eval_v2.json
 """
 import argparse

@@ -66,8 +66,13 @@ def test_supervisor_does_not_retry_after_nonfinite_abort(tmp_path):
     shutil.copy(os.path.join(ROOT, "run_training.sh"), tmp_path)
     (tmp_path / ".venv" / "bin").mkdir(parents=True)
     fake = tmp_path / ".venv" / "bin" / "python"
-    fake.write_text("#!/bin/bash\nexit 3\n")
+    # 시작 전 확인(-c로 config import)은 진짜 파이썬으로, train.py는 코드 3으로 끝나는 흉내
+    fake.write_text(f'#!/bin/bash\nif [ "$1" = "-c" ]; then exec {sys.executable} "$@"; fi\nexit 3\n')
     fake.chmod(0o755)
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "__init__.py").write_text("")
+    (tmp_path / "configs" / "ci_tiny.py").write_text("")
+    (tmp_path / "x").mkdir()
     r = subprocess.run(["bash", str(tmp_path / "run_training.sh"), "ci_tiny", "x"], capture_output=True, text=True,
                        timeout=60)
     assert r.returncode == 3

@@ -11,7 +11,7 @@
 
 1. 변경 전 [README](README.md)와 [docs/OPERATIONS.md](docs/OPERATIONS.md)로 구조를 파악해주세요.
 2. 코드 스타일은 기존 파일을 따라주세요 (docstring에 "왜"를 적는 방식, 한국어 주석).
-3. 제출 전 아래 검증을 통과해야 합니다 (CPU, 1분 내). CI가 같은 것을 돌립니다.
+3. 제출 전 아래 검증을 통과해야 합니다 (CPU 4코어로 약 5분). CI가 같은 것을 돌립니다.
 
    ```bash
    pip install -r requirements-dev.txt

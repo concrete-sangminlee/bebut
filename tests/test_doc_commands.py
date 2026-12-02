@@ -37,20 +37,36 @@ def doc_commands():
     return out
 
 
+OPTIONAL = ("transformers", "llama_cpp", "gguf", "safetensors", "datasets", "huggingface_hub")
+
+
+def optional_dep_missing(stderr: str) -> str | None:
+    """--help가 선택 의존성이 없어서 실패했으면 그 이름. 다른 실패(리팩터링 뒤의 import 오류 등)는 None —
+    예전엔 --help 실패를 모두 건너뛰어, 깨진 스크립트의 문서 플래그가 검사 없이 지나갔다."""
+    m = re.search(r"ModuleNotFoundError: No module named '([\w.]+)'", stderr)
+    return m.group(1) if m and m.group(1).split(".")[0] in OPTIONAL else None
+
+
 @functools.lru_cache(maxsize=None)
 def help_text(target):
+    """(--help 출력, 건너뛸 이유). 저장소 밖 스크립트나 선택 의존성이 없으면 출력 없이 이유만."""
     if target.endswith(".py"):
         if not os.path.exists(os.path.join(ROOT, target)):
-            return None  # llama.cpp의 convert_hf_to_gguf.py 같은 외부 스크립트
+            return None, "저장소 밖 스크립트"  # llama.cpp의 convert_hf_to_gguf.py 같은
         cmd = [sys.executable, target, "--help"]
     else:
         mod = os.path.join(ROOT, *target.split(".")) + ".py"
         if not os.path.exists(mod):
-            return None
+            return None, "저장소 밖 모듈"
         cmd = [sys.executable, "-m", target, "--help"]
     r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=120,
                        env={**os.environ, "PYTHONPATH": ROOT})
-    return r.stdout + r.stderr if r.returncode == 0 else None
+    if r.returncode == 0:
+        return r.stdout + r.stderr, None
+    dep = optional_dep_missing(r.stderr)
+    if dep:
+        return None, f"선택 의존성 {dep} 없음"
+    raise AssertionError(f"`{target} --help`가 실패했다 (코드 {r.returncode}):\n{r.stderr[-1500:]}")
 
 
 CASES = doc_commands()
@@ -62,8 +78,15 @@ def test_docs_have_commands():
 
 @pytest.mark.parametrize("doc,target,flags", CASES, ids=[f"{d}:{t}" for d, t, _ in CASES])
 def test_documented_flags_exist(doc, target, flags):
-    text = help_text(target)
+    text, why = help_text(target)
     if text is None:
-        pytest.skip(f"{target}: 저장소 밖 스크립트이거나 --help를 돌릴 수 없다(의존성 없음)")
+        pytest.skip(f"{target}: {why}")
     missing = [f for f in flags if not re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", text)]
     assert not missing, f"{doc}의 `{target}` 명령에 없는 플래그: {missing}"
+
+
+def test_broken_script_is_not_skipped():
+    assert optional_dep_missing("Traceback...\nModuleNotFoundError: No module named 'transformers'") == "transformers"
+    assert optional_dep_missing("ModuleNotFoundError: No module named 'llama_cpp.llama'") == "llama_cpp.llama"
+    assert optional_dep_missing("ModuleNotFoundError: No module named 'chat_utils'") is None  # 저장소 안의 깨진 import
+    assert optional_dep_missing("ImportError: cannot import name 'fit' from 'chat'") is None
