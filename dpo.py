@@ -48,7 +48,7 @@ from model import GPT
 from sample import device_type_of, load_checkpoint, pick_device
 from sft import RESUME_FILE, already_past, data_fingerprint, load_resume, refuse_stale_resume, save_resume
 from tokenizer.bpe import ByteBPETokenizer
-from train import step_if_finite
+from train import atomic_save, step_if_finite
 
 # ---------------- 데이터 ----------------
 
@@ -222,8 +222,7 @@ def evaluate(policy, pairs, refs, pad_id, B, device, device_type, beta, ls):
 
 
 def save(model, step, config, path):
-    torch.save({"model": model.state_dict(), "step": step, "config": config}, path + ".tmp")
-    os.replace(path + ".tmp", path)
+    atomic_save({"model": model.state_dict(), "step": step, "config": config}, path)
     return path
 
 

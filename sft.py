@@ -40,7 +40,7 @@ from chat import encode_messages, instruction_to_messages
 from model import GPT
 from sample import device_type_of, load_checkpoint, pick_device
 from tokenizer.bpe import ByteBPETokenizer
-from train import step_if_finite
+from train import atomic_save, step_if_finite
 
 DATASETS = [
     # (HF dataset, instruction 필드, input 필드, output 필드)
@@ -167,9 +167,8 @@ def val_loss(model, val_ex, pad_id, B, device, device_type, loss_chunk):
 
 
 def save(model, step, config, path):
-    """원자적 저장 — 임시 파일에 쓴 뒤 rename."""
-    torch.save({"model": model.state_dict(), "step": step, "config": config}, path + ".tmp")
-    os.replace(path + ".tmp", path)
+    """원자적 저장 — 임시 파일에 쓰고 디스크에 내린 뒤 rename (train.atomic_save)."""
+    atomic_save({"model": model.state_dict(), "step": step, "config": config}, path)
     return path
 
 
@@ -193,8 +192,7 @@ def save_resume(ckpt_dir, model, opt, **state):
     """재개용 전체 상태를 원자적으로 저장. state: config · fingerprint · epoch · step_in_epoch(다음에
     돌 자리) · step(다음 전역 step) · bad(NaN 가드 연속 횟수) + 스크립트별 추가 값."""
     path = os.path.join(ckpt_dir, RESUME_FILE)
-    torch.save({"model": model.state_dict(), "optimizer": opt.state_dict(), **state}, path + ".tmp")
-    os.replace(path + ".tmp", path)
+    atomic_save({"model": model.state_dict(), "optimizer": opt.state_dict(), **state}, path)
     return path
 
 

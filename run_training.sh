@@ -40,6 +40,13 @@ for attempt in $(seq 0 $MAX_RETRIES); do
         echo "=== [$(date '+%F %T')] 정상 종료 ===" >> "$LOG"
         exit 0
     fi
+    if [ $code -eq 3 ]; then
+        # train.py가 비정상(NaN/inf) step이 연속돼 멈췄다. 연속 횟수는 체크포인트에 저장되므로 같은
+        # 체크포인트에서 다시 띄우면 같은 자리에서 또 멈춘다 — 재시도로 GPU를 태우지 말고 사람을 부른다
+        echo "=== [$(date '+%F %T')] 비정상 step 연속으로 중단(코드 3) — 재시도하지 않는다." \
+             "학습률·데이터를 확인한 뒤 다시 띄울 것 ===" >> "$LOG"
+        exit 3
+    fi
 
     ran=$(( $(date +%s) - started ))
     if [ $ran -lt $FASTFAIL_SEC ]; then
