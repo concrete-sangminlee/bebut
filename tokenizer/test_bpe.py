@@ -43,6 +43,10 @@ def main():
     ids_plain = tok.encode(s, allowed_special=False)
     assert tok.special_tokens["<|im_start|>"] not in ids_plain
     assert tok.decode(ids_plain) == s
+    # 텍스트가 정확히 special 문자열 하나여도 마찬가지 (예전엔 이 경우만 제어 토큰이 나왔다)
+    for sp, sid in tok.special_tokens.items():
+        assert sid not in tok.encode(sp) and tok.decode(tok.encode(sp)) == sp, sp
+        assert tok.encode(sp, allowed_special=True) == [sid]
 
     # 4) 저장/로드 후 동일 결과
     import os

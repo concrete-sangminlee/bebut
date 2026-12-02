@@ -76,12 +76,11 @@ def encode_prompt(tok, messages) -> list[int]:
     return encode_messages(tok, messages, add_generation_prompt=True)[0]
 
 
-def _clip(tok, content, n, keep="tail"):
-    """content를 n토큰 이하로 — 끝(tail) 또는 앞(head)을 남긴다. 토큰은 바이트 단위라 글자
+def _clip(tok, content, ids, n, keep="tail"):
+    """content(토큰 ids)를 n토큰 이하로 — 끝(tail) 또는 앞(head)을 남긴다. 토큰은 바이트 단위라 글자
     중간에서 끊길 수 있으므로, 잘린 쪽의 반쪽 글자는 버린다 (깨진 문자 �를 만들지 않는다)."""
     if n <= 0:
         return ""
-    ids = tok.encode(content)
     if len(ids) <= n:
         return content
     ids = ids[-n:] if keep == "tail" else ids[:n]
@@ -104,6 +103,9 @@ def fit_messages(tok, messages, budget: int, step: int | None = None) -> list[in
     """
     if budget < 1:
         raise ValueError(f"budget은 1 이상이어야 한다: {budget}")
+    # 자를 양을 세기 전에 정규화한다 — 템플릿은 NFC로 인코딩하는데 자르기는 원문으로 세서, NFD 질문
+    # (토큰 10배)은 예산의 1/9만 남기고 음절 중간에서 시작했다
+    messages = [{**m, "content": nfc(m["content"])} for m in messages]
     system = [m for m in messages if m["role"] == "system"]
     rest = [m for m in messages if m["role"] != "system"]
     gen = len(_generation_prompt(tok))
@@ -135,21 +137,25 @@ def _truncate(tok, system, last, budget):
     """마지막 메시지(와 필요하면 system)의 내용을 잘라 budget에 맞춘다. 재인코딩으로 토큰 수가
     조금 달라질 수 있어서, 넘치면 넘친 만큼 더 줄이며 몇 번 다시 만든다 — 템플릿 머리는
     절대 잘리지 않는다."""
+    # 내용은 한 번만 인코딩한다 (긴 질문을 맞출 때마다 다시 인코딩하지 않게)
+    sys_ids = [tok.encode(m["content"]) for m in system]
+    last_ids = tok.encode(last["content"]) if last is not None else []
+
     def build(sys_keep, last_keep):
         msgs = []
         if system:
             # system이 여럿이면 뒤쪽 것부터 비우고, 남은 것의 앞부분을 sys_keep 토큰까지 남긴다
             left = sys_keep
-            for m in system:
-                n = min(left, len(tok.encode(m["content"])))
-                msgs.append({**m, "content": _clip(tok, m["content"], n, keep="head")})
+            for m, ids in zip(system, sys_ids):
+                n = min(left, len(ids))
+                msgs.append({**m, "content": _clip(tok, m["content"], ids, n, keep="head")})
                 left -= n
         if last is not None:
-            msgs.append({**last, "content": _clip(tok, last["content"], last_keep, keep="tail")})
+            msgs.append({**last, "content": _clip(tok, last["content"], last_ids, last_keep, keep="tail")})
         return encode_prompt(tok, msgs)
 
-    n_sys = sum(len(tok.encode(m["content"])) for m in system)
-    n_last = len(tok.encode(last["content"])) if last is not None else 0
+    n_sys = sum(len(ids) for ids in sys_ids)
+    n_last = len(last_ids)
     overhead = len(build(0, 0))
     room = budget - overhead
     if room < 0:

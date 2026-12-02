@@ -14,7 +14,6 @@ import heapq
 import json
 import re
 from collections import Counter
-from functools import lru_cache
 
 from .pretokenize import pretokenize
 
@@ -32,6 +31,12 @@ def _count_batch(texts: list[str]) -> Counter:
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
 class ByteBPETokenizer:
+    # 인코딩 캐시: 짧은 pretoken(어절·단어)만, 개수 상한까지. 실제 글의 적중은 짧은 어절에서 나온다.
+    # 예전엔 클래스 전체가 공유하는 lru_cache(항목 100만 개, 길이 무제한)여서, 공백 없는 긴 요청마다
+    # 서버가 수십 MB를 쌓고(최대 수백 MB) 한 번 읽은 토크나이저는 캐시가 붙잡아 해제되지 않았다.
+    CACHE_MAX_CHUNK = 64  # 글자
+    CACHE_SIZE = 1 << 18  # 항목 (약 50MB) — 차면 비우고 다시 채운다
+
     def __init__(self, merges: list[tuple[int, int]], special_tokens: list[str] | None = None):
         self.merges = merges
         # vocab: id -> bytes. 0-255는 원시 바이트, 이후는 merge 순서대로.
@@ -46,6 +51,7 @@ class ByteBPETokenizer:
         for i, tok in enumerate(special_tokens or SPECIAL_TOKENS):
             self.special_tokens[tok] = base + i
         self.id_to_special = {v: k for k, v in self.special_tokens.items()}
+        self._cache: dict[str, tuple[int, ...]] = {}
 
     @property
     def vocab_size(self) -> int:
@@ -98,13 +104,20 @@ class ByteBPETokenizer:
             i = nxt[i]
         return tuple(out)
 
-    @lru_cache(maxsize=1 << 20)
     def _encode_chunk(self, chunk: str) -> tuple[int, ...]:
-        return self._merge_chunk(tuple(chunk.encode("utf-8")))
+        if len(chunk) > self.CACHE_MAX_CHUNK:
+            return self._merge_chunk(tuple(chunk.encode("utf-8")))
+        ids = self._cache.get(chunk)
+        if ids is None:
+            if len(self._cache) >= self.CACHE_SIZE:
+                self._cache.clear()
+            ids = self._cache[chunk] = self._merge_chunk(tuple(chunk.encode("utf-8")))
+        return ids
 
     def encode(self, text: str, allowed_special: bool = False) -> list[int]:
         """allowed_special=True면 텍스트 내 special token 문자열을 해당 id로 인코딩.
-        학습 데이터의 일반 텍스트에는 False(사용자 입력이 special을 위조 못 하게).
+        학습 데이터의 일반 텍스트에는 False(사용자 입력이 special을 위조 못 하게) — 그때는 텍스트가
+        '<|im_end|>' 하나뿐이어도 바이트로 읽는다 (llama.cpp의 special=False와 같다).
 
         짝 없는 서로게이트(\\ud83d 등 — JS가 이모지 중간을 자른 문자열을 JSON으로 보내면 생긴다)는
         UTF-8로 인코딩할 수 없어 예전엔 예외로 죽었다(서버는 응답 없이 연결을 끊었다).
@@ -125,7 +138,9 @@ class ByteBPETokenizer:
             parts = [text]
         ids: list[int] = []
         for part in parts:
-            if part in self.special_tokens:
+            # allowed_special을 함께 본다: 예전엔 텍스트 전체가 정확히 special 문자열이면 False여도
+            # 제어 토큰이 나왔다 (API로 받은 assistant 기록 '<|im_end|>'가 턴 경계를 위조했다)
+            if allowed_special and part in self.special_tokens:
                 ids.append(self.special_tokens[part])
             elif part:
                 for chunk in pretokenize(part):
@@ -270,15 +285,13 @@ class ByteBPETokenizer:
 
     # ---------------- 저장 / 로드 ----------------
 
-    def save(self, path: str):
+    def save(self, path: str, provenance: dict | None = None):
+        """provenance: 어떻게 만들었는지(코퍼스 혼합·양·vocab) — 같은 파일을 다시 만들 수 있는지 확인용."""
+        data = {"merges": self.merges, "special_tokens": list(self.special_tokens.keys())}
+        if provenance:
+            data["provenance"] = provenance
         with open(path, "w", encoding="utf-8") as f:
-            json.dump(
-                {
-                    "merges": self.merges,
-                    "special_tokens": list(self.special_tokens.keys()),
-                },
-                f,
-            )
+            json.dump(data, f)
 
     @classmethod
     def load(cls, path: str) -> "ByteBPETokenizer":

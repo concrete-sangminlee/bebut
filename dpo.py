@@ -43,7 +43,7 @@ import time
 import torch
 import torch.nn.functional as F
 
-from chat import encode_prompt
+from chat import encode_prompt, nfc
 from model import GPT
 from sample import device_type_of, load_checkpoint, pick_device
 from sft import RESUME_FILE, already_past, data_fingerprint, load_resume, refuse_stale_resume, save_resume
@@ -81,7 +81,7 @@ def encode_pair(tok, ctx, chosen, rejected, max_len, min_resp=4):
     """
     end = tok.special_tokens["<|im_end|>"]
     p = encode_prompt(tok, ctx)
-    cr = [tok.encode(x) + [end] for x in (chosen, rejected)]
+    cr = [tok.encode(nfc(x)) + [end] for x in (chosen, rejected)]  # SFT 템플릿처럼 NFC (NFD면 10배 토큰)
     room = max_len - max(len(x) for x in cr)
     if room < len(p):  # 응답이 길면 문맥을 앞에서 잘라 응답 자리를 확보 (최대 절반)
         p = p[-max(max_len // 2, room):]

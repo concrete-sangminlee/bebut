@@ -106,7 +106,22 @@ def load_model(ckpt_path, tokenizer_path, device, dtype=None):
         dtype = default_dtype(device)
     model = model.to(device=device, dtype=dtype).eval()
     tok = ByteBPETokenizer.load(tokenizer_path)
+    check_vocab(tok, model.cfg.vocab_size, tokenizer_path)
     return model, tok
+
+
+def check_vocab(tok, model_vocab, tokenizer_path="토크나이저"):
+    """토크나이저와 모델이 짝인지. id가 모델 vocab을 넘으면 멈추고, 크기가 다르면 경고한다 — 예전엔
+    아무 검사도 없어서, 다른 vocab의 토크나이저(예: 검증용으로 만든 4K)와 짝지어도 오류 없이 엉뚱한
+    토큰으로 생성했다. special token은 vocab 끝에 있어 크기가 다르면 대화 템플릿부터 어긋난다."""
+    if tok.vocab_size > model_vocab:
+        raise SystemExit(f"{tokenizer_path}의 vocab({tok.vocab_size})이 모델 vocab({model_vocab})보다 큽니다 — "
+                         "이 모델과 학습한 토크나이저가 아닙니다")
+    if tok.vocab_size != model_vocab:
+        import warnings
+
+        warnings.warn(f"{tokenizer_path}의 vocab({tok.vocab_size})이 모델 vocab({model_vocab})과 다릅니다 — "
+                      "이 모델과 학습한 토크나이저인지 확인하세요", UserWarning, stacklevel=2)
 
 
 def add_sampling_args(ap):
