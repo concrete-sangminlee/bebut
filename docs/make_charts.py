@@ -36,11 +36,17 @@ ax[0].text(19200 * TOK_PER_STEP / 1e9, max(loss) * 0.92, " annealing\n switch", 
 ax[0].set_xlabel("tokens (B)"); ax[0].set_ylabel("loss"); ax[0].set_title("1.2B pretraining loss")
 ax[0].legend(fontsize=8); ax[0].grid(alpha=0.25)
 
-# 2) perplexity
-ax[1].plot(mtok, [float(m["ppl"]) for m in ms], "o-", color="tab:red")
+# 2) perplexity — annealing 뒤의 점은 held-out이 아니다: val 문서의 76%를 annealing이 다시 학습했다 (RESULTS §2)
+ppl = [float(m["ppl"]) for m in ms]
+held = [i for i, m in enumerate(ms) if int(m["step"]) <= 19200]
+ax[1].plot(mtok, ppl, "-", color="tab:red", lw=1)
+ax[1].plot([mtok[i] for i in held], [ppl[i] for i in held], "o", color="tab:red", label="held-out")
+after = [i for i in range(len(ms)) if i not in held]
+ax[1].plot([mtok[i] for i in after], [ppl[i] for i in after], "o", mfc="white", color="tab:red",
+           label="after annealing (val partly trained)")
 ax[1].axvline(19200 * TOK_PER_STEP / 1e9, color="gray", ls="--", lw=1)
 ax[1].set_xlabel("tokens (B)"); ax[1].set_ylabel("perplexity")
-ax[1].set_title("held-out perplexity"); ax[1].grid(alpha=0.25)
+ax[1].set_title("val perplexity"); ax[1].legend(fontsize=8); ax[1].grid(alpha=0.25)
 
 # 3) KOBEST
 for key, lab, ch in (("copa", "COPA", 50), ("hellaswag", "HellaSwag", 25)):

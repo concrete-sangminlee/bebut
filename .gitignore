@@ -9,3 +9,4 @@ data/shards/
 checkpoints/
 wandb/
 *.bin
+*.egg-info/

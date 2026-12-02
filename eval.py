@@ -30,7 +30,8 @@ from sample import load_model, pick_device
 
 @torch.no_grad()
 def perplexity(model, loader, iters, device_type, loss_chunk=8192):
-    """val shard에서 exp(평균 loss). 청크 CE를 써서 64K vocab logits를 통째로 만들지 않는다."""
+    """val shard에서 exp(평균 loss). 청크 CE를 써서 64K vocab logits를 통째로 만들지 않는다.
+    모델을 fp32로 읽어도 이 계산은 학습 때와 같은 bf16 autocast다 (RESULTS의 기록값과 같은 조건)."""
     losses = []
     for _ in range(iters):
         x, y = loader.next_batch()

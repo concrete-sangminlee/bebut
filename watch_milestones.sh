@@ -11,10 +11,20 @@
 # 사용: ./watch_milestones.sh [config]
 cd "$(dirname "$0")"   # 저장소 위치에 의존하지 않는다
 CONFIG="${1:-base_1b}"
+PY="${PY:-.venv/bin/python}"
+mkdir -p "checkpoints/$CONFIG"
+# 같은 config의 감시는 하나만. 예전엔 resume.sh가 명령줄("watch_milestones.sh base_1b")로 찾아서, 문서대로
+# 인자 없이 띄운 감시를 못 보고 하나 더 띄웠다 — 둘이 같은 스냅샷을 16스레드씩 평가해 milestones.csv에
+# 같은 행을 두 번 썼다
+exec 9>"checkpoints/$CONFIG/.watch_milestones.lock"
+if ! flock -n 9; then
+  echo "watch_milestones.sh $CONFIG 가 이미 실행 중입니다." >&2
+  exit 0
+fi
 while true; do
   if ls "checkpoints/$CONFIG"/step_*.pt > /dev/null 2>&1; then
     echo "[$(date +%F\ %T)] 스냅샷 확인"
-    EVAL_THREADS=16 .venv/bin/python eval_milestones.py --config "$CONFIG" --limit 500 --shots 2 \
+    EVAL_THREADS=16 "$PY" eval_milestones.py --config "$CONFIG" --limit 500 --shots 2 \
       >> milestones.log 2>&1
   fi
   sleep 3600

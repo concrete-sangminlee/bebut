@@ -9,17 +9,19 @@ on:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10  # 기본 6시간 — 멈춘 테스트가 러너를 붙잡지 않게
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install ruff
+      - run: pip install ruff==0.17.3  # 새 규칙이 들어와도 PR과 무관하게 빨개지지 않게
       - name: ruff
         run: ruff check .
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -38,6 +40,11 @@ jobs:
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install numpy regex tqdm pytest
 
+      - name: 패키지 설치 (pip install -e . 후 저장소 밖에서 import)
+        run: |
+          pip install --no-deps -e .
+          cd / && python -c "import model, chat, sample, export_gguf, tokenizer.bpe, data.clean, evals.stats"
+
       - name: BPE 토크나이저 테스트
         run: python -m tokenizer.test_bpe
 
@@ -49,6 +56,7 @@ jobs:
 
   export:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 

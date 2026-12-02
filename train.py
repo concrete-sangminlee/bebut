@@ -268,7 +268,8 @@ def main():
     saved_data = None
     if args.resume:
         # CPU로 먼저 읽는다 — 옵티마이저 상태까지 GPU에 바로 올리면 순간 메모리가 두 배가 된다
-        ckpt = torch.load(args.resume, map_location="cpu", weights_only=False)
+        # weights_only: 텐서·기본 자료형만 읽는다 (pickle 코드 실행 없음)
+        ckpt = torch.load(args.resume, map_location="cpu", weights_only=True)
         changed = {k: (v, trajectory[k]) for k, v in (ckpt.get("trajectory") or {}).items()
                    if k in trajectory and v != trajectory[k]}
         if changed and not args.allow_config_change:

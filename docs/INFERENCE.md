@@ -26,7 +26,7 @@ Q8_0은 F16의 절반 크기지만 11% 빠르고, Q4_0은 Q8_0보다 18% 빠릅�
 
 `sample.py`·`serve.py`는 CPU에 bf16 명령(AVX512-BF16) 또는 AMX가 있으면 **자동으로 bf16**을
 씁니다. AVX-512만 있는 CPU(Skylake·Ice Lake 등)에선 bf16을 흉내 내느라 prefill이 fp32보다
-몇 배 느려지므로 fp32를 씁니다 (`--dtype fp32|bf16`으로 강제할 수 있습니다). 평가 스크립트는 점수가 dtype에 흔들리지 않게 항상 fp32입니다.
+몇 배 느려지므로 fp32를 씁니다 (`--dtype fp32|bf16`으로 강제할 수 있습니다). 평가 스크립트는 모델을 fp32로 읽습니다 — KoBEST · KMMLU · HAE-RAE 채점과 `evals.text_bpb`는 fp32로 계산하고, val perplexity · bits-per-byte(`eval.py --ppl`, `final_eval.py`, `eval_milestones.py`)는 학습 때와 같은 bf16 autocast로 계산합니다(기록된 18.84 · 13.87과 같은 조건이라 그대로 둡니다).
 
 ## 양자화는 품질을 얼마나 깎나
 
@@ -95,7 +95,7 @@ python -m evals.quant_quality --llama-types q4_k_m q5_k_m q6_k --torch-check --o
 | Q8_0(1.28GB)보다 작아야 할 때 | `--type q6_k` · `q5_k_m` (llama-cpp-python 필요. 직접 뽑는 Q4_0은 가장 작고 빠르지만 손실이 가장 크다) |
 | CPU에서 이 저장소 코드로 실험 (샘플링 옵션·평가와 같은 코드 경로) | `serve.py` / `sample.py` (bf16 자동) |
 | GPU | `serve.py` (기본 bf16) 또는 HF 내보내기 후 vLLM |
-| 평가 | `final_eval.py`·`sft_eval.py` (항상 fp32) |
+| 평가 | `final_eval.py`·`sft_eval.py` (fp32로 읽음, val ppl · BPB만 bf16 autocast) |
 
 ```bash
 # llama.cpp: OpenAI 호환 서버까지 한 번에

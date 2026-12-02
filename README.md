@@ -38,7 +38,7 @@
 
 **사전학습 (1.2B vs 같은 코드로 학습한 125M)**
 
-| | 125M (2.6B 토큰) | **1.2B (25.2B 토큰)** | 무작위 |
+| | 125M (2.6B 토큰) * | **1.2B (25.2B 토큰)** | 무작위 |
 |---|---|---|---|
 | val perplexity ‡ | 34.0 | **13.87** | — |
 | KOBEST COPA † | 48.3% | **67.1%** | 50% |
@@ -54,6 +54,7 @@
 | **SFT 최종** | **70.0%** | 97% | 3% | 66.4% | 40.8% |
 
 † 첫 토큰 누락 버그가 있는 채점기로 측정 — 재측정 전까지 참고값입니다.
+\* 125M 열은 원본 기록이 logs/에 없는 초기 측정값입니다. 문항 수 · 채점기 · 문맥 길이(1,024)가 1.2B 열과 달라(HellaSwag 28.3%는 500문항에서 나올 수 없는 값) 같은 조건의 비교가 아니라 규모 감각용입니다.
 ‡ 1.2B 값은 held-out이 아닙니다. val 문서의 76%(위키·영어 Edu)를 annealing이 다시 학습했습니다. 완전한 held-out은 annealing 직전의 18.84까지입니다([RESULTS §2 정정](docs/RESULTS.md#2-annealing-효과-전체-문항-gpu-같은-조건--kobest-)).
 
 **이 표의 차이를 읽는 법.** 대화 평가는 30문항이라 베이스 66.7%와 SFT 최종 70.0%는 한 문항 차이이고
@@ -130,7 +131,7 @@ HF 내보내기가 가능한 이유는 이 모델의 구성(RMSNorm · RoPE · G
 Qwen3와 정확히 같아서입니다. 차이는 RoPE 차원 짝짓기 방식뿐이라 q/k 가중치 행 재배열로
 해결하고, `transformers`로 읽어 logits 일치(오차 ~5e-5)·토크나이저 일치를 CI에서 검증합니다.
 GGUF도 같은 재배열로 llama.cpp의 qwen3 아키텍처에 맞추고, **llama.cpp로 실제 추론해**
-logits(F32 오차 ~6e-5)와 토큰화(약 330개 문자열 전부 일치)를 CI에서 대조합니다.
+logits(F32 오차 ~6e-5)와 토큰화(360개 문자열 전부 일치)를 CI에서 대조합니다.
 GGUF는 직접 씁니다 — llama.cpp의 변환 스크립트는 직접 학습한 토크나이저를 "알 수 없는
 pre-tokenizer"로 거부하기 때문입니다.
 
@@ -220,10 +221,10 @@ python dpo.py --base checkpoints/sft_1b/latest.pt --config dpo_1b --data prefs.j
 python3.13 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-# 0) 구현 검증 (GPU 불필요, 1분)
+# 0) 구현 검증 (GPU 불필요, pytest 포함 CPU 4코어로 약 5분)
 python -m tokenizer.test_bpe      # BPE 왕복·압축률
 python test_model.py              # attention 일치, 초기 loss=ln(V), 오버핏, KV 캐시, 청크 CE
-pip install pytest && python -m pytest   # 추론·채점·재개·SFT·DPO·서버 e2e 등 (CPU 1분)
+pip install pytest && python -m pytest   # 추론·채점·재개·SFT·DPO·서버 e2e 등 (약 400개, CPU 4코어 4~5분)
 
 # 1) 토크나이저 (약 20분, CPU 다중코어) — 학습된 tokenizer/tokenizer.json이 저장소에 있어 이미 있으면
 #    덮어쓰지 않는다. 처음부터 다시 만들 때만 --overwrite (그러면 예전 shard·체크포인트와 짝이 깨진다)
