@@ -2,8 +2,10 @@
 
 OpenAI 형식을 따르는 이유: openai 파이썬/JS SDK, LangChain, Open WebUI 같은 기존 도구가
 base_url만 바꾸면 그대로 붙는다. 프레임워크(FastAPI 등) 없이 http.server로 만든 건
-이 저장소의 원칙(무거운 의존성 없음) 때문이다. 모델은 한 번에 요청 하나만 처리한다
-(GPU 한 장·배치 1 기준, 동시 요청은 순서대로 기다린다).
+이 저장소의 원칙(무거운 의존성 없음) 때문이다. 동시 요청은 스케줄러 스레드가 한 배치로 생성한다
+(continuous batching — 요청마다 프리필한 뒤 진행 중인 요청 전부를 한 forward로 한 토큰씩 디코드하고, 끝난 요청은
+빠지고 새 요청은 다음 step에 들어온다). 예전엔 락으로 줄을 세워, 긴 답 하나가 끝날 때까지 다른 요청은 첫 토큰도
+받지 못했다.
 
 엔드포인트:
   GET  /                     웹 채팅 UI (web/chat.html)
@@ -37,17 +39,20 @@ import hmac
 import json
 import math
 import os
+import queue
 import threading
 import time
 import uuid
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 import torch
 import torch.nn.functional as F
 
-from calc import CallHider, generate_with_calculator
+from calc import CalcSession, CallHider
 from chat import ROLES, StreamDecoder, fit_messages, nfc
+from model import apply_repetition_penalty, sample_next
 from sample import load_model, pick_device
 
 UI_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "chat.html")
@@ -61,20 +66,43 @@ class BadRequest(Exception):
 TOP_LOGPROBS_MAX = 20  # OpenAI와 같은 상한
 
 
+_END = object()  # 스케줄러 → stream: 이 요청의 생성이 끝났다
+
+
+class _Job:
+    """스케줄러가 돌리는 요청 하나. out으로 (토큰 id | None, 텍스트 조각 | None, logprob 항목 | None),
+    예외, 또는 _END가 간다. 텍스트 조각이 None이면 stream이 토큰을 글자로 바꾼다 (계산기는 조각을 직접 준다)."""
+
+    def __init__(self, ids, p, stop_ids, gen, top, calc):
+        self.ids, self.p, self.stop_ids, self.gen, self.top, self.calc = ids, p, stop_ids, gen, top, calc
+        self.out: queue.SimpleQueue = queue.SimpleQueue()
+        self.cancelled = False  # stream 쪽이 세운다 (끊김 · stop 문자열)
+        self.done = False
+        self.fresh = self.restart = False
+        self.slot = self.cache = self.session = self.seen = self.next_tok = None
+        self.left = self.cached = 0
+
+    def emit_all(self, items):
+        for tid, piece in items:
+            self.out.put((tid, piece, None))
+
+
 class Engine:
-    """모델 + 토크나이저 + 직렬화 락. HTTP와 무관한 생성 로직을 담아 테스트하기 쉽게 한다."""
+    """모델 + 토크나이저 + 배치 스케줄러. HTTP와 무관한 생성 로직을 담아 테스트하기 쉽게 한다."""
 
     def __init__(self, model, tok, name="bebut", prefix_cache=True, cache_slots=4, calculator=False):
         self.model, self.tok, self.name = model, tok, name
         # 계산기 도구(calc.py): 대화 답의 '<<식='에 계산 결과를 넣고, 응답에서는 주석을 숨긴다
         self.calculator = calculator
+        # 모델을 쓰는 동안 잡는 락 — 스케줄러의 한 step(프리필 또는 배치 디코드)과 prompt_logprobs가 겹치지 않게
         self.lock = threading.Lock()
         # 요청 사이에 K·V를 재사용한다. 같은 대화를 이어가는 요청은 기록 전체를 다시 넣지만 앞부분이
-        # 지난 요청과 같으므로 그 부분은 계산하지 않는다 (락 안에서만 쓰므로 스레드 안전).
+        # 지난 요청과 같으므로 그 부분은 계산하지 않는다.
         # 캐시를 여러 개(slot) 두고 요청마다 공통 접두부가 가장 긴 것을, 없으면 가장 오래 안 쓴 것을 쓴다.
         # 예전엔 하나뿐이라, 대화 사이에 다른 요청이 하나만 끼어들어도(Open WebUI는 턴마다 제목·태그 생성
         # 요청을 따로 보낸다) 다음 턴이 기록 전체를 다시 계산했다(1.2B · 기록 1,000토큰: 0.23초 → 1.39초).
-        # 슬롯 하나는 1.2B bf16에서 100MB이고 처음 쓸 때 잡힌다.
+        # 슬롯 하나는 1.2B bf16에서 100MB이고 처음 쓸 때 잡힌다. 슬롯은 동시에 생성하는 자리이기도 하다 —
+        # 진행 중인 요청마다 슬롯 하나를 혼자 쓰므로, 동시 요청은 슬롯 수(cache_slots)까지 한 배치로 돈다.
         # 캐시를 거친 logits는 fp32에서도 비트 단위로 같지는 않아(1e-7 수준) seed 샘플링이 드물게 다를 수
         # 있다 — 완전한 재현이 필요하면 --no-prefix-cache.
         self.caches = [model.new_cache() for _ in range(cache_slots)] if prefix_cache else []
@@ -83,24 +111,39 @@ class Engine:
         self.cache = None  # 마지막 요청이 쓴 캐시 (진단·테스트용)
         self.device = model.tok_emb.weight.device
         self.stop_ids = [tok.special_tokens["<|im_end|>"], tok.special_tokens["<|eos|>"]]
+        # 스케줄러 (_run): 대기열의 요청을 프리필해 배치에 넣고, 배치 전체를 한 forward로 한 토큰씩 디코드한다
+        self.max_batch = max(1, len(self.caches) or cache_slots)
+        self._cv = threading.Condition()
+        self._pending: deque[_Job] = deque()
+        self._active: list[_Job] = []
+        self._free = list(range(len(self.caches)))  # 진행 중인 요청이 쓰지 않는 슬롯
+        self._worker = None
+        self.max_batch_seen = 0  # 한 step에 함께 디코드한 최대 요청 수 (진단·테스트용)
+
+    @property
+    def in_flight(self):
+        """대기 중이거나 생성 중인 요청 수."""
+        with self._cv:
+            return len(self._pending) + len(self._active)
 
     def _pick_cache(self, ids):
         """이 요청이 이어 가는 대화의 슬롯 — 슬롯에 든 토큰의 절반 이상이 공통 접두부인 슬롯 중 가장 긴 것.
         그런 슬롯이 없으면(새 대화, 끼어든 요청) 가장 오래 안 쓴 슬롯을 쓴다. 대화 템플릿의 머리
         ('<|im_start|>user\n')는 모든 요청에 공통이라, '가장 긴 공통 접두부'만 보면 끼어든 요청이 남의 대화를
-        지운다 (락 안에서 부른다)."""
-        if not self.caches:
+        지운다. 다른 요청이 생성 중인 슬롯은 고르지 않는다 (스케줄러 스레드에서만 부른다)."""
+        if not self._free:
             return None
-        common = [c.common_prefix(ids) for c in self.caches]
-        mine = [i for i, c in enumerate(self.caches) if c.tokens and common[i] * 2 >= len(c.tokens)]
+        common = {i: self.caches[i].common_prefix(ids) for i in self._free}
+        mine = [i for i in self._free if self.caches[i].tokens and common[i] * 2 >= len(self.caches[i].tokens)]
         if mine:
             best = max(mine, key=lambda i: (common[i], self._used[i]))
         else:
-            best = min(range(len(self.caches)), key=self._used.__getitem__)
+            best = min(self._free, key=self._used.__getitem__)
         self._clock += 1
         self._used[best] = self._clock
+        self._free.remove(best)
         self.cache = self.caches[best]
-        return self.cache
+        return best
 
     # ---------------- 요청 해석 ----------------
 
@@ -224,39 +267,34 @@ class Engine:
     def stream(self, ids, p, chat=True, logprobs=None):
         """텍스트 조각을 yield 하고, 끝에 (finish_reason, 생성 토큰 수, 캐시 재사용 토큰 수)를 반환한다.
 
+        생성은 스케줄러 스레드(_run)가 다른 요청과 한 배치로 하고, 여기서는 토큰을 받아 글자로 바꾼다.
         stop 문자열은 토큰 경계와 무관하게 나타나므로, 가장 긴 stop 길이-1 글자만큼은
         출력하지 않고 들고 있다가 stop이 아님이 확인되면 내보낸다.
         logprobs(목록)를 주면 생성한 토큰마다 (id, 로그확률, 상위 후보[(id, 로그확률)])를 담는다 — 모델의 원래
         분포(온도·필터 적용 전)의 로그확률이다.
+        이 생성기를 닫거나(클라이언트가 끊음) stop 문자열로 끝나면 요청을 취소해 배치에서 뺀다.
         """
         stop_ids = self.stop_ids if chat else [self.tok.special_tokens["<|eos|>"]]
+        if p["max_tokens"] == 0:  # echo로 프롬프트만 채점하는 요청
+            return "length", 0, 0
         gen = None
         if p["seed"] is not None:
             gen = torch.Generator(device=self.device).manual_seed(int(p["seed"]))
+        use_calc = self.calculator and chat
+        job = _Job(list(ids), p, stop_ids, gen, p["logprobs"] if logprobs is not None else None, use_calc)
         hold = max((len(s) for s in p["stop"]), default=1) - 1
         dec = StreamDecoder(self.tok)
-        buf, n, finish = "", 0, "length"
-        last = []
-        hook = None
-        if logprobs is not None:
-            def hook(logits):
-                last[:] = [F.log_softmax(logits[0].float(), dim=-1)]
-        if p["max_tokens"] == 0:  # echo로 프롬프트만 채점하는 요청
-            return "length", 0, 0
-        use_calc = self.calculator and chat
         hider = CallHider() if use_calc else None
-        with self.lock:
-            cache = self._pick_cache(ids)
-            kw = dict(temperature=p["temperature"], top_p=p["top_p"], top_k=p["top_k"], min_p=p["min_p"],
-                      repetition_penalty=p["repetition_penalty"], generator=gen)
-            if use_calc:
-                it = generate_with_calculator(self.model, self.tok, ids, p["max_tokens"], stop_ids=stop_ids,
-                                              cache=cache, **kw)
-            else:
-                it = ((int(t), None) for t in self.model.generate_stream(
-                    torch.tensor([ids], device=self.device), p["max_tokens"], stop_ids=stop_ids,
-                    cache=cache, logits_hook=hook, **kw))
-            for tid, piece in it:
+        buf, n, finish = "", 0, "length"
+        self._submit(job)
+        try:
+            while True:
+                item = job.out.get()
+                if item is _END:
+                    break
+                if isinstance(item, BaseException):
+                    raise item
+                tid, piece, entry = item
                 if tid is not None:
                     n += 1
                 if tid in stop_ids:
@@ -270,7 +308,7 @@ class Engine:
                 if piece is None:
                     piece = dec.push(tid)
                     if logprobs is not None:
-                        logprobs.append(_token_logprob(last[0], tid, p["logprobs"]))
+                        logprobs.append(entry)
                 buf += hider.push(piece) if hider is not None else piece
                 hit = min((buf.find(s) for s in p["stop"] if s in buf), default=-1)
                 if hit >= 0:
@@ -279,15 +317,177 @@ class Engine:
                 if len(buf) > hold:
                     yield buf[: len(buf) - hold]
                     buf = buf[len(buf) - hold:]
-            # 재사용한 프롬프트 토큰 수는 락 안에서 읽는다 (다음 요청이 캐시를 바꾸기 전에)
-            cached = cache.reused if cache is not None else 0
+        finally:
+            job.cancelled = True  # 이미 끝났으면 아무 일도 없다
         if finish == "length":
             buf += dec.flush()
             if hider is not None:
                 buf += hider.flush()
         if buf:
             yield buf
-        return finish, n, cached
+        return finish, n, job.cached
+
+    # ---------------- 스케줄러 ----------------
+
+    def _submit(self, job):
+        with self._cv:
+            self._pending.append(job)
+            if self._worker is None:
+                self._worker = threading.Thread(target=self._run, name="bebut-scheduler", daemon=True)
+                self._worker.start()
+
+    def _run(self):
+        """요청을 받아 배치로 생성한다 (continuous batching). 한 바퀴마다:
+        1. 빈 자리만큼 대기열에서 받아 프리필하고 첫 토큰을 뽑는다 (요청마다 따로 — 프롬프트 길이가 달라서)
+        2. 진행 중인 요청 전부의 다음 토큰을 model.decode_batch 한 번으로 넣고 행마다 제 설정으로 뽑는다
+        끝난·취소된 요청은 그 자리에서 빠지고, 새 요청은 다음 바퀴에 들어온다 — 긴 답이 짧은 답을 막지 않는다.
+        할 일이 없으면 스레드가 끝난다 (다음 요청이 새로 띄운다)."""
+        try:
+            self._loop()
+        except BaseException as e:  # 스케줄러 자체의 버그 — 기다리는 요청이 영원히 멈추지 않게 모두 알린다
+            with self._cv:
+                for job in self._active + list(self._pending):
+                    job.out.put(e if isinstance(e, Exception) else RuntimeError("스케줄러가 멈췄습니다"))
+                    job.out.put(_END)
+                self._active.clear()
+                self._pending.clear()
+                self._free = list(range(len(self.caches)))
+                self._worker = None
+            raise
+
+    def _loop(self):
+        while True:
+            with self._cv:
+                self._retire_cancelled()
+                while self._pending and len(self._active) < self.max_batch:
+                    job = self._pending.popleft()
+                    if job.cancelled:
+                        job.out.put(_END)
+                    else:
+                        self._active.append(job)
+                        job.fresh = True
+                if not self._active:
+                    self._worker = None
+                    return
+                active = list(self._active)
+            for job in active:  # 새로 들어온 요청, 계산 결과를 넣어 다시 프리필할 요청
+                if (job.fresh or job.restart) and not job.cancelled:
+                    self._guard([job], self._prefill)
+            rows = [j for j in active if j.next_tok is not None and not j.done and not j.cancelled]
+            if rows:
+                self._guard(rows, self._decode)
+            with self._cv:
+                for job in active:
+                    if job.done:
+                        self._release(job)
+
+    def _retire_cancelled(self):
+        for job in [j for j in self._active if j.cancelled]:
+            job.done = True
+            self._release(job)
+
+    def _release(self, job):
+        if job in self._active:
+            self._active.remove(job)
+            if job.slot is not None:
+                self._free.append(job.slot)
+            job.out.put(_END)
+
+    def _guard(self, jobs, fn):
+        """모델 호출의 예외는 그 호출에 든 요청들에만 알린다 (다른 요청과 스케줄러는 계속 돈다). K·V가
+        어중간하게 쓰였을 수 있으므로 그 캐시는 비운다."""
+        try:
+            fn(jobs)
+        except Exception as e:  # noqa: BLE001 — 요청을 보낸 쪽(stream)에서 다시 던진다
+            for job in jobs:
+                if job.cache is not None:
+                    job.cache.pos, job.cache.tokens = 0, []
+                job.done = True
+                job.out.put(e)
+
+    def _prefill(self, jobs):
+        """새 요청(또는 계산 결과를 넣은 요청)의 문맥을 캐시에 넣고 첫 토큰을 뽑는다 — generate_stream의
+        앞부분과 같은 규칙: 생성 길이는 min(max_tokens, max_seq_len - 문맥), 반복 벌점은 문맥의 토큰에서
+        종료 토큰을 뺀 것."""
+        (job,) = jobs
+        L = self.model.cfg.max_seq_len
+        first = job.fresh
+        if job.fresh:
+            job.fresh = False
+            if job.calc:
+                job.session = CalcSession(self.tok, job.ids, job.p["max_tokens"], stop_ids=job.stop_ids,
+                                          max_seq_len=L)
+            if self.caches:
+                with self._cv:
+                    job.slot = self._pick_cache(job.ids)
+                job.cache = self.caches[job.slot]
+        job.restart = False
+        ctx = job.session.context() if job.session is not None else job.ids
+        left = job.session.budget() if job.session is not None else min(job.p["max_tokens"], L - len(ctx))
+        if left <= 0:
+            if job.session is not None:
+                job.emit_all(job.session.finish())
+            job.done = True
+            return
+        if job.cache is None:
+            # 프리픽스 캐시를 끈 서버: 요청마다 새 캐시 (계산기는 결과를 넣어 길어질 수 있어 문맥 창 전체)
+            job.cache = self.model.new_cache(None if job.calc else len(ctx) + left)
+        start = job.cache.reuse(ctx)
+        if first:
+            job.cached = start  # 재사용한 프롬프트 토큰 수 (계산 결과를 넣은 뒤의 재프리필은 세지 않는다)
+        job.left = left
+        job.seen = None
+        rp = job.p["repetition_penalty"]
+        if rp != 1.0:
+            job.seen = torch.zeros(1, self.model.cfg.vocab_size, dtype=torch.bool, device=self.device)
+            job.seen[0, ctx] = True
+            job.seen[0, job.stop_ids] = False  # 종료 토큰은 벌점에서 뺀다 (generate_stream과 같은 이유)
+        with self.lock, torch.no_grad():
+            logits = self.model._step(torch.tensor([ctx[start:]], device=self.device), job.cache)
+        job.cache.tokens = list(ctx)
+        self._sample(job, logits)
+
+    def _decode(self, jobs):
+        with self.lock:
+            logits = self.model.decode_batch([j.next_tok for j in jobs], [j.cache for j in jobs])
+        self.max_batch_seen = max(self.max_batch_seen, len(jobs))
+        for i, job in enumerate(jobs):
+            job.cache.tokens.append(job.next_tok)
+            self._sample(job, logits[i:i + 1])
+
+    def _sample(self, job, logits):
+        """logits (1, V) → 다음 토큰을 뽑아 내보내고, 다음에 할 일(디코드 · 다시 프리필 · 끝)을 정한다."""
+        p = job.p
+        lp = F.log_softmax(logits[0].float(), dim=-1) if job.top is not None else None
+        if job.seen is not None:
+            logits = apply_repetition_penalty(logits, job.seen, p["repetition_penalty"])
+        nxt = sample_next(logits, p["temperature"], p["top_p"], p["top_k"], p["min_p"], job.gen)
+        tid = int(nxt)
+        job.left -= 1
+        job.next_tok = None
+        if job.session is None:
+            job.out.put((tid, None, _token_logprob(lp, tid, job.top) if lp is not None else None))
+            if tid in job.stop_ids or job.left == 0:
+                job.done = True
+                return
+        else:
+            s = job.session
+            job.emit_all(s.feed(tid))
+            if s.state == "restart":
+                s.state = "run"
+                job.restart = True
+                return
+            if s.state == "stop":
+                job.done = True
+                return
+            if s.state == "end" or job.left == 0:
+                job.emit_all(s.finish())
+                job.done = True
+                return
+        if job.seen is not None:
+            job.seen[0, tid] = True
+            job.seen[0, job.stop_ids] = False
+        job.next_tok = tid
 
     def complete(self, ids, p, chat=True, logprobs=None):
         it = self.stream(ids, p, chat, logprobs)
@@ -548,7 +748,7 @@ def make_handler(engine: Engine, verbose=False, api_key=None, cors_origin=None):
                                    "usage": usage(len(ids), n_out, cached)})
                     self._sse("[DONE]")
                 except (BrokenPipeError, ConnectionResetError):
-                    it.close()  # 클라이언트가 끊으면 생성을 멈추고 락을 푼다
+                    it.close()  # 클라이언트가 끊으면 그 요청을 배치에서 뺀다
                 except Exception as e:  # 헤더(200)는 이미 나갔다 — 오류 이벤트와 [DONE]으로 알린다
                     it.close()
                     print(f"생성 중 오류: {type(e).__name__}: {e}", flush=True)
@@ -598,7 +798,7 @@ def main():
     ap.add_argument("--no-prefix-cache", action="store_true",
                     help="요청 사이 KV 캐시 재사용 끄기 (seed 샘플링을 비트 단위로 재현해야 할 때)")
     ap.add_argument("--cache-slots", type=int, default=4,
-                    help="대화별로 따로 둘 프리픽스 캐시 수 (끼어든 요청이 다른 대화의 캐시를 지우지 않게)")
+                    help="대화별로 따로 둘 프리픽스 캐시 수 = 한 배치로 동시에 생성할 요청 수 (슬롯당 1.2B bf16 100MB)")
     ap.add_argument("--api-key", default=os.environ.get("BEBUT_API_KEY"),
                     help="주면 /v1/* 요청에 'Authorization: Bearer <키>'가 있어야 한다 (환경변수 BEBUT_API_KEY)")
     ap.add_argument("--cors-origin", default=None,

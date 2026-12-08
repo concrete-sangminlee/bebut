@@ -219,7 +219,7 @@ python dpo.py --base checkpoints/sft_1b/latest.pt --config dpo_1b --data prefs.j
   에폭 기반 셔플 ([train.py](train.py), [data/dataloader.py](data/dataloader.py))
 - **추론** — 미리 할당한 KV 캐시, GQA 디코드에서 K·V 복사 없는 SDPA, 스트리밍,
   top-k/min-p/반복 억제 ([model.py](model.py)), 증분 UTF-8 디코딩 ([chat.py](chat.py))
-- **서빙** — OpenAI 호환 HTTP 서버와 웹 UI를 표준 라이브러리로, 요청 사이 KV 캐시 재사용
+- **서빙** — OpenAI 호환 HTTP 서버와 웹 UI를 표준 라이브러리로, 동시 요청 배치 생성(continuous batching), 요청 사이 KV 캐시 재사용
   ([serve.py](serve.py), [web/](web/))
 - **내보내기** — safetensors·HF tokenizer.json ([export_hf.py](export_hf.py)), GGUF v3와
   Q8_0 · Q4_0 양자화 ([export_gguf.py](export_gguf.py))를 직접 구현 (gguf-py 참조 구현과 바이트 단위로 같음)

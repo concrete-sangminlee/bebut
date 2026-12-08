@@ -405,6 +405,56 @@ class GPT(nn.Module):
         cache.advance(idx.shape[1])
         return self.lm_head(self.final_norm(x[:, -1]))
 
+    @torch.no_grad()
+    def decode_batch(self, tokens: list[int], caches: list[KVCache]) -> torch.Tensor:
+        """서로 다른 요청 N개의 다음 토큰 하나씩을 한 번의 forward로 넣고 logits (N, V)를 반환한다.
+
+        요청마다 캐시(배치 1)와 위치(pos)가 다르다. 위치와 무관한 연산(임베딩·정규화·Q/K/V/출력
+        projection·FFN·lm_head)은 N행을 묶어 한 번에 하고, 위치가 다른 RoPE는 행마다 제 각도로, attention은
+        행마다 제 캐시로 한다. 디코드는 가중치를 읽는 데 시간이 들어(memory-bound) 행이 늘어도 projection
+        시간이 거의 그대로라, 동시 요청 N개를 차례로 처리할 때보다 처리량이 N배 가까이 는다.
+        N=1이면 _step을 그대로 부른다 (예전 경로와 비트 단위로 같다). 캐시의 tokens는 부른 쪽이 갱신한다.
+        """
+        if len(tokens) != len(caches) or not tokens:
+            raise ValueError("토큰과 캐시 수가 같아야 한다 (1개 이상)")
+        dev = self.tok_emb.weight.device
+        if len(tokens) == 1:
+            return self._step(torch.tensor([tokens], device=dev), caches[0])
+        N = len(tokens)
+        for c in caches:
+            if c.pos + 1 > c.max_len:
+                raise ValueError(f"KV 캐시 초과: {c.pos} + 1 > max_len {c.max_len}")
+        pos = torch.tensor([c.pos for c in caches], device=dev)
+        r = self.rope[pos]  # (N, hd/2, 2)
+        cos, sin = r[:, None, None, :, 0], r[:, None, None, :, 1]  # (N, 1, 1, hd/2)
+
+        def rope_rows(t):  # apply_rope와 같은 회전, 행마다 다른 각도
+            t = t.float().view(*t.shape[:-1], t.shape[-1] // 2, 2)
+            t0, t1 = t[..., 0], t[..., 1]
+            return torch.stack([t0 * cos - t1 * sin, t0 * sin + t1 * cos], dim=-1).flatten(3)
+
+        x = self.tok_emb(torch.tensor(tokens, device=dev))[:, None, :]  # (N, 1, dim)
+        for layer, block in enumerate(self.blocks):
+            a = block.attn
+            h = block.attn_norm(x)
+            q = a.wq(h).view(N, 1, a.n_heads, a.head_dim).transpose(1, 2)
+            k = a.wk(h).view(N, 1, a.n_kv_heads, a.head_dim).transpose(1, 2)
+            v = a.wv(h).view(N, 1, a.n_kv_heads, a.head_dim).transpose(1, 2)
+            q, k = a.q_norm(q), a.k_norm(k)
+            q, k = rope_rows(q).to(x.dtype), rope_rows(k).to(x.dtype)
+            rep = a.n_heads // a.n_kv_heads
+            outs = []
+            for i, c in enumerate(caches):  # 행마다 길이가 다른 캐시 — Attention의 디코드 경로와 같은 계산
+                ki, vi = c.update(layer, k[i:i + 1], v[i:i + 1])
+                qg = q[i:i + 1].reshape(1, a.n_kv_heads, rep, a.head_dim)
+                outs.append(F.scaled_dot_product_attention(qg, ki, vi.to(qg.dtype)))
+            out = torch.cat(outs).reshape(N, a.n_heads, 1, a.head_dim).transpose(1, 2).reshape(N, 1, -1)
+            x = x + a.wo(out)
+            x = x + block.ffn(block.ffn_norm(x))
+        for c in caches:
+            c.advance(1)
+        return self.lm_head(self.final_norm(x[:, -1]))
+
     def new_cache(self, max_len: int | None = None) -> KVCache:
         """턴을 넘겨 재사용할 캐시 (generate_stream(cache=...)에 넘긴다). 기본 크기는 max_seq_len."""
         return KVCache(len(self.blocks), max_len or self.cfg.max_seq_len)
