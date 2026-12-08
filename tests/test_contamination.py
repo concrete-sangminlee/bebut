@@ -5,13 +5,13 @@ import json
 import pytest
 
 from eval import format_copa
-from evals.contamination import (build_index, choice_check, copa_forms, item_keys, report, scan,
+from evals.contamination import (CHARS, build_index, choice_check, copa_forms, item_keys, report, scan,
                                  words)
 
 KMMLU_Q = "사과나무 붉은별무늬병균은 진균 중 어느 균류에 속하는가 다음 중 고르시오"
 KMMLU_CHOICE = ("담자균류", ["자낭균류", "담자균류", "조균류", "불완전균류"])
 OTHER_Q = "청동기 시대에 커다란 돌을 쌓아 만든 족장의 무덤을 무엇이라고 하는가"
-SHORT_Q = "비가 많이 와서 땅이 젖었다"  # 5단어 — 통째로 있을 때만 걸린다
+SHORT_Q = "비가 많이 와서 땅이 젖었다"  # 띄어쓰기 빼고 11글자 — 통째로 있을 때만 걸린다
 
 
 def evals():
@@ -25,8 +25,10 @@ def test_keys_and_normalization():
     assert words("Hello, 세계! 12+7=19") == ["hello", "세계", "12", "7", "19"]
     # NFKC: 전각 → 반각. 한자·그리스 문자도 단어로 남는다 (예전엔 버려져 문장이 이어 붙었다)
     assert words("ＡＢＣ１２ 치태(齒苔)와 π") == ["abc12", "치태", "齒苔", "와", "π"]
-    assert len(item_keys(words(KMMLU_Q))) == len(words(KMMLU_Q)) - 7
-    assert item_keys(words(SHORT_Q)) == ["비가 많이 와서 땅이 젖었다"]
+    # 띄어쓰기를 뺀 글자열의 모든 위치에서 CHARS(24)글자 조각
+    assert len(item_keys(words(KMMLU_Q))) == len("".join(words(KMMLU_Q))) - CHARS + 1
+    assert item_keys(words(SHORT_Q)) == ["비가많이와서땅이젖었다"]
+    assert item_keys(words("비가 와서 젖었다")) == []  # 10글자 미만
     assert item_keys(["a", "b"]) == []
     # 내용 단어가 모자란 키(숫자 나열·한 글자 변수)는 버린다 — 수식이 우연히 겹치는 것을 막는다
     assert item_keys(words("집합 A={1, 2, 3, 4, 5}, B={1, 2, 3}")) == []
@@ -43,7 +45,8 @@ def run(train_rows, workers=1, start_method=None, items=evals):
 
 PLANTED = [("sft", 0, "아무 관련 없는 문장입니다. " * 5),
            ("sft", 1, f"질문: {KMMLU_Q}? 정답은 담자균류입니다."),  # 문장부호가 달라도 잡힌다
-           ("textbook", 2, f"오늘 {' '.join(words(OTHER_Q)[:8])} 라는 문장이 나왔다"),  # 앞 8단어만
+           # 앞 25글자만 (키 6개 중 2개)
+           ("textbook", 2, f"오늘 {' '.join(words(OTHER_Q)[:8])} 무엇이라 라는 문장이 나왔다"),
            ("textbook", 3, "그날 비가 많이 와서 땅이 젖었다 그래서 집에 있었다")]
 
 
@@ -60,6 +63,28 @@ def test_planted_item_is_flagged_with_evidence(workers, start_method):
     assert partial["id"] == "haerae/History/3" and partial["evidence"] == "textbook#2"
     assert res["haerae"]["sources"] == {"textbook": 1}
     assert res["copa"]["items"] == 2 and res["copa"]["checkable"] == 1
+
+
+def test_spacing_differences_do_not_hide_a_copied_item():
+    """띄어쓰기가 달라도 같은 문항이다. 예전 단어 8-gram은 한 곳만 붙여 써도 그 자리를 지나는 키 8개를 모두
+    놓쳤다 (KMMLU 1,500문항 표본에서 베낀 문항의 탐지 95% → 25%)."""
+    respaced = KMMLU_Q.replace("붉은별무늬병균은 진균", "붉은별 무늬병균은진균").replace("어느 균류에", "어느균류에")
+    res, ids = run([("web", 0, f"{respaced}? ① 자낭균류 ② 담자균류 ③ 조균류 ④ 불완전균류")])
+    assert ids == ["kmmlu/Biology/0"] and res["kmmlu"]["examples"][0]["overlap"] == 1.0
+    # 짧은 문항도 띄어쓰기와 무관하게 — 단 어절 경계에서 시작하고 끝나야 한다
+    assert run([("web", 0, "그날 비가많이 와서 땅이젖었다 그래서")])[1] == ["kobest/copa/7"]
+    assert run([("web", 0, "그날 비가 많이 와서 땅이 젖었다가 말랐다")])[1] == []
+    assert run([("web", 0, "단비가 많이 와서 땅이 젖었다")])[1] == []
+
+
+def test_short_questions_are_checkable():
+    """예전엔 5단어 미만 문항(BoolQ 질문의 28%)을 검사하지 못했다. 이제 띄어쓰기를 빼고 10글자 이상이면 본다."""
+    def items():
+        yield "boolq", "kobest/boolq/3", "독도는 대한민국의 영토인가"  # 3단어, 12글자
+        yield "boolq", "kobest/boolq/4", "독도는 섬인가"  # 6글자 — 우연히 겹칠 수 있어 검사하지 않는다
+
+    res, _ = run([("web", 0, "질문: 독도는 대한민국의 영토인가? 답: 예"), ("web", 1, "독도는 섬인가")], items=items)
+    assert res["boolq"]["checkable"] == 1 and res["boolq"]["contaminated"] == 1
 
 
 def test_clean_data_flags_nothing():

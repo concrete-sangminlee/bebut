@@ -304,7 +304,7 @@ tokenizer/               byte-level BPE 구현·학습·테스트 + 학습된 64
 data/                    다운로드·정제·중복제거·품질분류·토크나이즈·데이터로더·산술 SFT 생성기
 configs/                 debug_30m · mid_125m · base_1b · sft_1b (+ 스모크·CI용)
 calc.py                  계산기 도구 — 생성 중 '<<식='에 결과를 넣는다 (안전한 AST 계산, 화면에선 주석 숨김)
-evals/                   자체 평가 문항(대화 36 · 산술 200 · 큰 수 산술 200) + 벤치마크 오염 검사(n-gram) + 통계(stats.py)
+evals/                   자체 평가 문항(대화 36 · 산술 200 · 큰 수 산술 200) + 벤치마크 오염 검사(띄어쓰기를 뺀 글자 조각) + 통계(stats.py)
                          + 원문 기준 bits-per-byte(text_bpb.py) + 양자화 품질(quant_quality.py)
 docs/                    결과 정리, 운영 가이드, 추론 가이드(실측), 그래프
 logs/                    학습 곡선, 마일스톤, 평가 결과 원본
