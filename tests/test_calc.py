@@ -27,6 +27,10 @@ from model import GPT, ModelConfig
     ("17//5", "3"), ("17%5", "2"), ("2**10", "1024"), ("2^10", "1024"), ("1,234,567+1", "1234568"),
     ("12 × 3", "36"), ("84 ÷ 7", "12"), ("1e3", None), ("10/4*2", "5"), ("-(3)", "-3"),
     ("1.50*2", "3"), ("0.0000001", "0"), ("-0.0000001", "0"), ("999999999*999999999", "999999998000000001"),
+    ("-7/2", "-3.5"), ("-1/3", "-0.333333"), ("0.0000005", "0.000001"), ("-0.25", "-0.25"),
+    # float를 거치면 17자리부터 틀렸다 (리뷰에서 재현: …428589, 100000000000000000)
+    ("3000000000000/7", "428571428571.428571"), ("987654321987/7", "141093474569.571429"),
+    ("200000000000000001/2", "100000000000000000.5"), ("123456789012.1234567*1", "123456789012.123457"),
 ])
 def test_calculate(expr, want):
     assert calculate(expr) == want
@@ -52,6 +56,11 @@ def test_pending_call():
     assert pending_call("<<1+1=2>> 이제 끝") is None           # 이미 닫혔다
     assert pending_call("<<1+1=2>> 그리고 <<2*3=")[0] == "2*3"   # 마지막 것
     assert pending_call("<<1+1=", start=6) is None             # 처리한 뒤는 다시 보지 않는다
+    # 계산식 모양이 아닌 '<<'는 계산기 주석이 아니다 — 비트 시프트 설명, 식 없는 '<<'
+    for text in ("1 << 3 =", "x << 3 =", "a<<b=", "<< 3+1 =", "<<3 =", "<<=", "<<abc+1=", "<<5="):
+        assert pending_call(text) is None, text
+    assert pending_call("<<(3+4)*2=")[0] == "(3+4)*2" and pending_call("<<-3-8=")[0] == "-3-8"
+    assert pending_call("<<1,234+1=")[0] == "1,234+1" and pending_call("<<12 × 3=")[0] == "12 × 3"
 
 
 def test_strip_calls():
@@ -192,6 +201,30 @@ def test_calculator_respects_length_and_call_limits(scripted, real_tok):
     _, info = run(generate_with_calculator(model, real_tok, prompt, 80, stop_ids=stops, temperature=0.0,
                                            max_calls=0))
     assert info["calls"] == [] and "99" in info["text"]
+
+
+def test_bit_shift_text_is_left_alone(scripted, real_tok):
+    """'1 << 3 = 8'은 계산기 주석이 아니다 (예전엔 '<< 3 ='에 3을 넣고 모델이 쓴 8을 버렸다)."""
+    model, prompt = scripted
+    model.head = "C에서 1 << 3 = 8입니다."
+    stops = [real_tok.special_tokens["<|im_end|>"]]
+    _, info = run(generate_with_calculator(model, real_tok, prompt, 80, stop_ids=stops, temperature=0.0))
+    assert info["text"] == "C에서 1 << 3 = 8입니다." and info["calls"] == []
+
+
+def test_server_keeps_held_text_when_the_answer_stops(scripted, real_tok):
+    """주석이 될 수 있어 들고 있던 '<<…' · 끝의 '<'는 종료 토큰에서 내보낸다 (예전엔 서버만 버렸다)."""
+    from serve import Engine
+    model, prompt = scripted
+    eng = Engine(model, real_tok, "t", calculator=True)
+    req = {"messages": [{"role": "user", "content": "47 더하기 38은?"}], "temperature": 0, "max_tokens": 80}
+    p = eng.sampling(req)
+    for head in ("x는 1 << 3 입니다", "a < b 이고 c <"):
+        model.head = head
+        assert eng.complete(prompt, p)[0] == head
+        assert "".join(eng.stream(prompt, p)) == head
+    model.head = "x는 1 << 3 입니다"
+    assert eng.complete(prompt, {**p, "stop": ["3 입"]})[0] == "x는 1 << "  # stop 문자열은 그대로 자른다
 
 
 def test_calculator_is_a_noop_without_calls(tiny_tok):

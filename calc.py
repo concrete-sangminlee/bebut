@@ -48,16 +48,18 @@ def _check(v):
     return v
 
 
-def _eval(node):
+def _eval(node, src):
     if isinstance(node, ast.Expression):
-        return _eval(node.body)
+        return _eval(node.body, src)
     if isinstance(node, ast.Constant) and type(node.value) in (int, float):
-        return _check(Fraction(str(node.value)))  # str을 거쳐야 0.1이 1/10이 된다
+        # 숫자는 식에 적힌 글자 그대로 읽는다 — float를 거치면 17자리부터 틀린다
+        # (123456789012.1234567이 6172839450606173/50000이 됐다)
+        return _check(Fraction(ast.get_source_segment(src, node)))
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
-        v = _eval(node.operand)
+        v = _eval(node.operand, src)
         return -v if isinstance(node.op, ast.USub) else v
     if isinstance(node, ast.BinOp):
-        a, b = _eval(node.left), _eval(node.right)
+        a, b = _eval(node.left, src), _eval(node.right, src)
         if isinstance(node.op, ast.Pow):
             if b.denominator != 1 or abs(b) > MAX_EXP:
                 raise CalcError("지수는 절댓값 64 이하의 정수만")
@@ -85,17 +87,20 @@ def evaluate(expr: str) -> Fraction:
         tree = ast.parse(s, mode="eval")
     except (SyntaxError, ValueError) as e:
         raise CalcError(f"식을 읽을 수 없다: {expr!r}") from e
-    return _eval(tree)
+    return _eval(tree, s)
 
 
 def format_number(v: Fraction, places: int = 6) -> str:
-    """정수면 그대로, 아니면 소수 6자리에서 반올림하고 끝의 0을 뗀다 (7/2 → 3.5, 1/3 → 0.333333)."""
-    if v.denominator == 1:
-        return str(v.numerator)
-    q = round(v, places)
-    s = f"{q.numerator / q.denominator:.{places}f}" if q.denominator != 1 else str(q.numerator)
-    s = s.rstrip("0").rstrip(".") if "." in s else s
-    return "0" if s in ("-0", "") else s
+    """정수면 그대로, 아니면 소수 6자리에서 반올림하고 끝의 0을 뗀다 (7/2 → 3.5, 1/3 → 0.333333).
+    정수 연산만 쓴다 — float를 거치면 큰 수의 소수가 틀렸다(3000000000000/7 → …428589)."""
+    a = abs(v) * 10 ** places
+    scaled = (a.numerator * 2 + a.denominator) // (2 * a.denominator)  # 사사오입 (round()는 짝수 쪽으로 반올림)
+    sign = "-" if v < 0 else ""
+    whole, frac = divmod(scaled, 10 ** places)
+    frac_s = f"{frac:0{places}d}".rstrip("0")
+    if whole == 0 and not frac_s:
+        return "0"
+    return f"{sign}{whole}" + (f".{frac_s}" if frac_s else "")
 
 
 def calculate(expr: str) -> str | None:
@@ -106,16 +111,25 @@ def calculate(expr: str) -> str | None:
         return None
 
 
+# 계산식 모양: 공백으로 시작·끝나지 않고, 숫자·괄호 뒤에 연산자가 하나 이상 (학습 데이터는 '<<47*38=')
+_SHAPE = re.compile(r"[\d(.\-][\d.,()+\-*/%×÷^ ]*[\d)]")
+_BINOP = re.compile(r"[\d)]\s*[+\-*/%×÷^]")
+
+
 def pending_call(text: str, start: int = 0):
     """text[start:]에서 '<<식='이 열렸는데 아직 닫히지 않았으면 (식, '=' 위치) — 결과를 넣을 자리.
-    '<<' 뒤에 '='가 아직 없거나 이미 '>>'로 닫혔으면 None."""
+    '<<' 뒤에 '='가 아직 없거나 이미 '>>'로 닫혔으면 None. 식 모양이 아니면(비트 시프트 설명 '1 << 3 = 8',
+    'a << b = c') 계산기 주석이 아니므로 None — 예전엔 '<< 3 ='에 3을 넣고 모델이 쓴 8을 버렸다."""
     i = text.rfind(OPEN, start)
     if i < 0 or CLOSE in text[i + len(OPEN):]:
         return None
     eq = text.find("=", i + len(OPEN))
     if eq < 0:
         return None
-    return text[i + len(OPEN):eq], eq
+    expr = text[i + len(OPEN):eq]
+    if not _SHAPE.fullmatch(expr) or not _BINOP.search(expr):
+        return None
+    return expr, eq
 
 
 _INNER = MAX_EXPR + 40
