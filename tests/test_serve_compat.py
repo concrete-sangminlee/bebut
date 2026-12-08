@@ -161,18 +161,18 @@ def test_interleaved_requests_keep_each_conversations_cache(model, tiny_tok):
 
 def test_client_disconnect_stops_generation(model, tiny_tok, monkeypatch):
     """끊긴 스트림은 생성을 멈춘다. 예전 테스트는 작은 모델이 200토큰을 순식간에 끝내 락이 어차피 풀려서,
-    끊어도 끝까지 생성하는 서버도 통과했다."""
+    끊어도 끝까지 생성하는 서버도 통과했다. 생성은 스케줄러 스레드가 하므로, 끊긴 요청이 배치에서 빠져
+    스케줄러가 쉬는지(in_flight == 0)를 본다."""
     engine = Engine(model, tiny_tok, "tiny")
     count = [0]
-    real = model.generate_stream
+    real = model.decode_batch
 
     def slow(*a, **k):
-        for t in real(*a, **k):
-            count[0] += 1
-            time.sleep(0.02)
-            yield t
+        count[0] += 1
+        time.sleep(0.02)
+        return real(*a, **k)
 
-    monkeypatch.setattr(model, "generate_stream", slow)
+    monkeypatch.setattr(model, "decode_batch", slow)
     srv, p = _serve(engine)
     try:
         import socket
@@ -185,9 +185,11 @@ def test_client_disconnect_stops_generation(model, tiny_tok, monkeypatch):
         while got.count(b"data:") < 3:
             got += s.recv(4096)
         s.close()
-        assert engine.lock.acquire(timeout=20)
-        engine.lock.release()
-        assert count[0] < 40, count[0]
+        deadline = time.time() + 20
+        while engine.in_flight and time.time() < deadline:
+            time.sleep(0.01)
+        assert engine.in_flight == 0
+        assert 0 < count[0] < 40, count[0]
     finally:
         srv.shutdown()
         srv.server_close()

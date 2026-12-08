@@ -176,6 +176,85 @@ class CallHider:
         return s
 
 
+class CalcSession:
+    """계산기를 끼운 생성의 상태 — 모델이 낸 토큰을 하나씩 받아(feed) 내보낼 조각과 다음 할 일을 정한다.
+
+    generate_with_calculator(한 요청)와 서버의 배치 스케줄러(여러 요청을 한 forward로)가 같은 규칙을 쓰도록
+    모델 호출과 분리했다. state:
+      "run"      context()를 문맥으로 이어서 생성한다
+      "restart"  결과를 넣어 답을 다시 토큰화했다 — context()로 다시 prefill하고(공통 접두부는 캐시 재사용)
+                 budget()만큼 새로 생성한다
+      "stop"     종료 토큰이 나왔다
+      "end"      길이 한도 (finish()로 들고 있던 글자를 받는다)
+    """
+
+    def __init__(self, tok, prompt, max_new_tokens, *, stop_ids, max_seq_len, max_calls=MAX_CALLS):
+        self.tok, self.prompt, self.max_new, self.L, self.max_calls = tok, list(prompt), max_new_tokens, \
+            max_seq_len, max_calls
+        self.stop_set = set(stop_ids or [])
+        self.text, self.emitted, self.scan_from = "", 0, 0  # emitted: 내보낸 길이 / scan_from: 처리한 '<<' 다음
+        self.answer_ids: list[int] = []
+        self.calls: list[tuple[str, str]] = []
+        self.n_model = 0
+        self.dec = StreamDecoder(tok)
+        self.state = "run" if self.budget() > 0 else "end"
+
+    def context(self) -> list[int]:
+        return self.prompt + self.answer_ids
+
+    def budget(self) -> int:
+        """이번 생성에서 낼 수 있는 토큰 수 (답 길이 상한과 문맥 창 중 작은 쪽)."""
+        return min(self.max_new - len(self.answer_ids), self.L - len(self.prompt) - len(self.answer_ids))
+
+    def _take(self):
+        piece = self.text[self.emitted:]
+        self.emitted = len(self.text)
+        return piece
+
+    def feed(self, tid: int) -> list[tuple[int | None, str]]:
+        """모델이 낸 토큰 하나 → 내보낼 (토큰 id | None, 텍스트 조각) 목록. 뒤에 state를 볼 것."""
+        self.n_model += 1
+        if tid in self.stop_set:
+            self.text += self.dec.flush()
+            tail = self._take()
+            self.state = "stop"
+            return ([(None, tail)] if tail else []) + [(tid, "")]
+        self.answer_ids.append(tid)
+        self.text += self.dec.push(tid)
+        call = pending_call(self.text, self.scan_from) if len(self.calls) < self.max_calls else None
+        if call is not None:
+            expr, eq = call
+            result = calculate(expr)
+            self.scan_from = eq + 1
+            if result is not None:
+                # '=' 뒤에 모델이 쓰려던 글자는 버리고 결과를 넣는다. 답 전체를 다시 토큰화해야
+                # 학습 때(encode(답 전체))와 같은 토큰열이 된다
+                self.text = self.text[: eq + 1] + result + CLOSE
+                self.answer_ids = self.tok.encode(self.text)
+                self.calls.append((expr.strip(), result))
+                self.scan_from = len(self.text)
+                self.dec = StreamDecoder(self.tok)
+                if len(self.prompt) + len(self.answer_ids) >= self.L:
+                    # 넣은 결과로 문맥 창이 찼다 — 창을 넘는 부분은 버린다 (다시 생성할 자리가 없다)
+                    self.answer_ids = self.answer_ids[: self.L - len(self.prompt)]
+                    self.state = "end"
+                else:
+                    self.state = "restart" if self.budget() > 0 else "end"
+                return [(tid, self._take())]
+        # 결과는 '='가 나온 바로 그 토큰에서 넣으므로, '=' 뒤의 글자는 내보내기 전에 버려진다
+        return [(tid, self._take())]
+
+    def finish(self) -> list[tuple[int | None, str]]:
+        """길이 한도로 끝남 — 들고 있던 글자(잘린 UTF-8 바이트 포함)를 내보낸다."""
+        self.state = "end"
+        self.text += self.dec.flush()
+        tail = self._take()
+        return [(None, tail)] if tail else []
+
+    def result(self):
+        return {"tokens": self.n_model, "calls": self.calls, "text": self.text}
+
+
 def generate_with_calculator(model, tok, ids, max_new_tokens, *, stop_ids, cache=None, max_calls=MAX_CALLS,
                              **gen_kw):
     """model.generate_stream과 같되 '<<식='이 나오면 계산 결과를 넣는다 (배치 1).
@@ -188,57 +267,19 @@ def generate_with_calculator(model, tok, ids, max_new_tokens, *, stop_ids, cache
     device = model.tok_emb.weight.device
     if cache is None:
         cache = model.new_cache()
-    prompt = list(ids)
-    text, emitted, scan_from = "", 0, 0  # emitted: text 중 이미 내보낸 길이 / scan_from: 처리한 '<<' 다음
-    answer_ids: list[int] = []
-    calls, n_model = [], 0
-    stop_set = set(stop_ids or [])
-    while True:
-        budget = max_new_tokens - len(answer_ids)
-        if budget <= 0:
-            break
-        dec = StreamDecoder(tok)
-        injected = False
-        for t in model.generate_stream(torch.tensor([prompt + answer_ids], device=device), budget,
+    s = CalcSession(tok, ids, max_new_tokens, stop_ids=stop_ids, max_seq_len=model.cfg.max_seq_len,
+                    max_calls=max_calls)
+    while s.state == "run":
+        for t in model.generate_stream(torch.tensor([s.context()], device=device), s.budget(),
                                        stop_ids=stop_ids, cache=cache, **gen_kw):
-            tid = int(t)
-            n_model += 1
-            if tid in stop_set:
-                tail = dec.flush()
-                if tail:
-                    text += tail
-                    yield None, text[emitted:]
-                    emitted = len(text)
-                yield tid, ""
-                return {"tokens": n_model, "calls": calls, "text": text}
-            answer_ids.append(tid)
-            text += dec.push(tid)
-            call = pending_call(text, scan_from) if len(calls) < max_calls else None
-            if call is not None:
-                expr, eq = call
-                result = calculate(expr)
-                scan_from = eq + 1
-                if result is not None:
-                    # '=' 뒤에 모델이 쓰려던 글자는 버리고 결과를 넣는다. 답 전체를 다시 토큰화해야
-                    # 학습 때(encode(답 전체))와 같은 토큰열이 된다
-                    text = text[: eq + 1] + result + CLOSE
-                    answer_ids = tok.encode(text)
-                    calls.append((expr.strip(), result))
-                    scan_from = len(text)
-                    yield tid, text[emitted:]
-                    emitted = len(text)
-                    injected = True
-                    break
-            # 결과는 '='가 나온 바로 그 토큰에서 넣으므로, '=' 뒤의 글자는 내보내기 전에 버려진다
-            yield tid, text[emitted:]
-            emitted = len(text)
-        if not injected:
+            yield from s.feed(int(t))
+            if s.state != "run":
+                break
+        if s.state == "stop":
+            return s.result()
+        if s.state == "restart":
+            s.state = "run"
+        else:  # 이번 생성이 길이 한도로 끝났다
             break
-        if len(prompt) + len(answer_ids) >= model.cfg.max_seq_len:
-            # 넣은 결과로 문맥 창이 찼다 — 창을 넘는 부분은 버린다 (다시 생성할 자리가 없다)
-            answer_ids = answer_ids[: model.cfg.max_seq_len - len(prompt)]
-            break
-    # 길이 한도로 끝남 — 들고 있던 글자를 내보낸다
-    if len(text) > emitted:
-        yield None, text[emitted:]
-    return {"tokens": n_model, "calls": calls, "text": text}
+    yield from s.finish()
+    return s.result()
