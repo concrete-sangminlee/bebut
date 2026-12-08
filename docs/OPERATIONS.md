@@ -193,6 +193,9 @@ python serve.py --ckpt ... --cors-origin http://localhost:3000           # 다�
 - **logprobs · echo**: chat은 `logprobs` · `top_logprobs`, completions는 `logprobs` · `echo`(+ `max_tokens: 0`)와
   토큰 id 목록 프롬프트를 받습니다 — lm-eval-harness의 `local-completions`가 쓰는 형식이라, 내보낸 HF·GGUF
   모델과 같은 하네스로 이 서버를 채점할 수 있습니다. 값은 모델의 원래 분포(온도·필터 적용 전)입니다.
+- **계산기**: `--calc`면 대화 응답의 `<<식=`에 계산 결과를 넣고 응답에서는 주석을 숨깁니다(계산기 주석으로 학습한
+  모델용, README "다음 단계"). `/health`에 `"calculator": true`로 보입니다. 계산기가 넣은 글자는 모델의 토큰이
+  아니라 chat `logprobs`와 함께 쓸 수 없고(400), `/v1/completions`(이어쓰기)에는 쓰지 않습니다.
 - 지원하지 않는 요청(`n` > 1, `stop` 5개 이상, 스트리밍 중 `logprobs`)은 400으로 알립니다. 예전엔 조용히
   무시해 결과가 그럴듯해 보였습니다. 기본 dtype은 CUDA와 bf16을 하드웨어로 지원하는 CPU(AVX512-BF16·AMX)에선
 bf16(가중치 2.4GB), 그 밖의 CPU에선 fp32입니다. 속도 실측과 권장 구성은 [INFERENCE.md](INFERENCE.md)에 있습니다.

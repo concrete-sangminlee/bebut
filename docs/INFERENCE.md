@@ -127,6 +127,11 @@ python serve.py --ckpt checkpoints/sft_1b/latest.pt
   transformers는 50, Ollama · llama-server는 40으로 후보를 잘랐고, Ollama는 반복 벌점 1.1까지 걸었습니다.
 - 생성은 `<|im_end|>`와 `<|eos|>` 둘 다에서 멈춥니다(HF generation_config, GGUF의 eot·eom, Ollama
   Modelfile의 stop).
+- **계산기 주석으로 학습한 모델**(README "다음 단계")은 `<<47*38=`까지 쓰고 결과를 런타임에 맡깁니다. 이 저장소의
+  대화 CLI · 서버는 `--calc`로 결과를 넣지만, transformers · llama.cpp · Ollama는 그런 단계가 없어 모델이 직접 쓴
+  (틀릴 수 있는) 결과와 주석이 그대로 나옵니다. 그런 모델은 이 저장소의 서버(`serve.py --calc`)로 서비스하거나,
+  `<<식=`에서 멈춰(stop 문자열 대신 생성 결과를 보고) 직접 계산해 넣는 단계를 클라이언트에 두세요(`calc.py`의
+  `generate_with_calculator`가 참고 구현).
 
 ## 시도했다가 접은 것: 추측 디코딩
 

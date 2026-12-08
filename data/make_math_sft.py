@@ -16,9 +16,16 @@ SFT 평가에서 계산은 0%였다 ("6 곱하기 7은 28입니다"). 사전학�
 한국어 조사(은/는, 을/를, 와/과, 으로/로)는 숫자를 한자어로 읽었을 때 마지막 음절의
 받침으로 정한다: 7(칠)은, 4(사)로, 100(백)을, 8(팔)로 — ㄹ 받침은 '으로'가 아니라 '로'.
 
+계산기 모드(--calc): 풀이를 자리별로 쪼개는 대신 계산기 주석을 쓴다 — 47 + 38 = <<47+38=85>>85.
+생성할 때 런타임(calc.py)이 '<<식=' 뒤에 결과를 넣으므로 모델은 식을 옮겨 적고 결과를 옮겨 쓰기만 하면 된다.
+자리별 풀이는 큰 수(4자리 × 3자리 곱셈 등)에서 결국 틀리지만, 계산기는 자릿수와 무관하다. 그래서
+--big-ratio로 큰 수 문제를 섞고, 큰 수 평가셋(--big-ratio 1)도 따로 만든다.
+
 사용:
   python -m data.make_math_sft --n 20000 --out data/math_sft.jsonl \\
       --test-out evals/math_heldout_ko.json --test-n 200
+  python -m data.make_math_sft --calc --big-ratio 0.3 --out data/math_sft_calc.jsonl --test-out /dev/null
+  python -m data.make_math_sft --big-ratio 1 --n 0 --test-out evals/math_big_heldout_ko.json
   python sft.py --base checkpoints/base_1b/latest.pt --config sft_1b --extra-data data/math_sft.jsonl
   python sft_eval.py --questions evals/math_heldout_ko.json --skip-kobest --models 최종=...
 """
@@ -118,6 +125,29 @@ def solve_div(a, b):
     return f"{a} ÷ {b} = {a // b} (확인: {b} × {a // b} = {a})"
 
 
+_SYM = {"add": ("+", "+"), "sub": ("-", "-"), "mul": ("×", "*"), "div": ("÷", "/")}
+
+
+def solve_calc(op, a, b):
+    """계산기 주석 풀이: 47 × 38 = <<47*38=1786>>1786. 주석 안은 계산기가 읽는 기호(* /)를 쓴다."""
+    shown, sym = _SYM[op]
+    res = OPS[op](a, b)
+    return f"{a} {shown} {b} = <<{a}{sym}{b}={res}>>{res}"
+
+
+def solve(op, a, b, calc=False):
+    """연산별 풀이 (자리별 풀이, 또는 calc면 계산기 주석)."""
+    if calc:
+        return solve_calc(op, a, b)
+    if op == "add":
+        return solve_add(a, b)
+    if op == "sub":
+        return solve_sub(a, b)
+    if op == "mul":
+        return solve_mul2(a, b) if a >= 10 and b < 10 else solve_mul(a, b)
+    return solve_div(a, b)
+
+
 TEMPLATES = {
     "add": [
         lambda a, b: f"{a} 더하기 {J(b, '은/는')} 얼마야?",
@@ -151,16 +181,29 @@ TEMPLATES = {
 OPS = {"add": lambda a, b: a + b, "sub": lambda a, b: a - b,
        "mul": lambda a, b: a * b, "div": lambda a, b: a // b}
 
-WORD = [  # (질문, 풀이 문장) — 남은 개수를 묻는 뺄셈, 모두 합치는 덧셈, 묶음 곱셈
+WORD = [  # (질문, 풀이 문장(w = 계산 풀이)) — 남은 개수를 묻는 뺄셈, 모두 합치는 덧셈, 묶음 곱셈
     ("sub", lambda a, b: f"사과가 {a}개 있는데 {b}개를 먹었어. 몇 개 남았어?",
-     lambda a, b: f"{a}개에서 {b}개를 먹었으니 {solve_sub(a, b)}, {a - b}개가 남았습니다."),
+     lambda a, b, w: f"{a}개에서 {b}개를 먹었으니 {w}, {a - b}개가 남았습니다."),
     ("add", lambda a, b: f"연필이 {a}자루 있고 친구에게 {b}자루를 더 받았어. 모두 몇 자루야?",
-     lambda a, b: f"{a}자루에 {b}자루를 더하면 {solve_add(a, b)}, 모두 {a + b}자루입니다."),
+     lambda a, b, w: f"{a}자루에 {b}자루를 더하면 {w}, 모두 {a + b}자루입니다."),
     ("mul", lambda a, b: f"한 상자에 귤이 {a}개씩 들어 있어. {b}상자면 귤은 모두 몇 개야?",
-     lambda a, b: f"{a}개씩 {b}상자이므로 {solve_mul2(a, b) if a >= 10 else solve_mul(a, b)}, 모두 {a * b}개입니다."),
+     lambda a, b, w: f"{a}개씩 {b}상자이므로 {w}, 모두 {a * b}개입니다."),
     ("div", lambda a, b: f"쿠키 {a}개를 {b}명이 똑같이 나눠 가지면 한 사람당 몇 개야?",
-     lambda a, b: f"{a}개를 {b}명에게 똑같이 나누면 {solve_div(a, b)}, 한 사람당 {a // b}개입니다."),
+     lambda a, b, w: f"{a}개를 {b}명에게 똑같이 나누면 {w}, 한 사람당 {a // b}개입니다."),
 ]
+
+
+def sample_big_operands(op, rng):
+    """큰 수 — 자리별 풀이로는 결국 틀리는 범위 (계산기 효과를 보는 평가 · 계산기 학습용)."""
+    if op == "add":
+        return rng.randint(1000, 999_999), rng.randint(1000, 999_999)
+    if op == "sub":
+        a = rng.randint(10_000, 999_999)
+        return a, rng.randint(1000, a)
+    if op == "mul":
+        return rng.randint(12, 9999), rng.randint(12, 999)
+    b = rng.randint(13, 99)
+    return b * rng.randint(101, 9999), b
 
 
 def sample_operands(op, rng):
@@ -217,27 +260,20 @@ def heldout_pairs(path=HELDOUT):
     return out
 
 
-def make_item(op, a, b, rng, word=False):
+def make_item(op, a, b, rng, word=False, calc=False):
     """(질문, 풀이 답, 정답 숫자)."""
+    res = OPS[op](a, b)
+    work = solve(op, a, b, calc)
     if word:
         _, q, ans = rng.choice([w for w in WORD if w[0] == op])
-        res = OPS[op](a, b)
-        return q(a, b), ans(a, b), res
+        return q(a, b), ans(a, b, work), res
     q = rng.choice(TEMPLATES[op])(a, b)
-    if op == "add":
-        work, res = solve_add(a, b), a + b
-    elif op == "sub":
-        work, res = solve_sub(a, b), a - b
-    elif op == "mul":
-        work = solve_mul2(a, b) if a >= 10 and b < 10 else solve_mul(a, b)
-        res = a * b
-    else:
-        work, res = solve_div(a, b), a // b
     return q, f"{work}\n따라서 답은 {res}입니다.", res
 
 
-def generate(n, test_n, seed=0, test_ratio=0.1, word_ratio=0.25):
-    """(학습 대화 목록, 평가 문항 목록). 둘의 (연산, a, b)는 겹치지 않는다."""
+def generate(n, test_n, seed=0, test_ratio=0.1, word_ratio=0.25, calc=False, big_ratio=0.0):
+    """(학습 대화 목록, 평가 문항 목록). 둘의 (연산, a, b)는 겹치지 않는다.
+    calc: 풀이를 계산기 주석으로. big_ratio: 큰 수 문제의 비율 (큰 수에는 문장제를 쓰지 않는다)."""
     rng = random.Random(seed)
     banned = heldout_pairs()
     train, test, seen_test = [], [], set()
@@ -246,8 +282,9 @@ def generate(n, test_n, seed=0, test_ratio=0.1, word_ratio=0.25):
     while (len(train) < n or len(test) < test_n) and guard < 50 * (n + test_n):
         guard += 1
         op = rng.choice(ops)
-        a, b = sample_operands(op, rng)
-        word = rng.random() < word_ratio and (op != "mul" or b < 10)
+        big = big_ratio > 0 and rng.random() < big_ratio
+        a, b = sample_big_operands(op, rng) if big else sample_operands(op, rng)
+        word = not big and rng.random() < word_ratio and (op != "mul" or b < 10)
         key = canon(op, a, b)
         if is_test_pair(op, a, b, test_ratio) or key in banned:
             res = OPS[op](a, b)
@@ -258,14 +295,14 @@ def generate(n, test_n, seed=0, test_ratio=0.1, word_ratio=0.25):
                 q, _, res = make_item(op, a, b, rng, word)
                 # 풀이 중간의 숫자가 우연히 정답과 같을 수 있어 '마지막 숫자'로 채점한다
                 test.append({"type": "계산", "q": q, "a": [str(res)], "match": "last_number",
-                             "meta": {"op": op, "a": a, "b": b, "word": word}})
+                             "meta": {"op": op, "a": a, "b": b, "word": word, **({"big": True} if big else {})}})
             continue
         if len(train) < n:
-            q, ans, _ = make_item(op, a, b, rng, word)
+            q, ans, _ = make_item(op, a, b, rng, word, calc)
             # meta는 sft.py가 무시한다 — 겹침 검사·연산별 분석용
             train.append({"messages": [{"role": "user", "content": q},
                                        {"role": "assistant", "content": ans}],
-                          "meta": {"op": op, "a": a, "b": b, "word": word}})
+                          "meta": {"op": op, "a": a, "b": b, "word": word, "big": big, "calc": calc}})
     return train, test
 
 
@@ -276,16 +313,19 @@ def main():
     ap.add_argument("--test-n", type=int, default=200)
     ap.add_argument("--test-out", default="evals/math_heldout_ko.json")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--calc", action="store_true", help="풀이를 계산기 주석(<<식=결과>>)으로 — calc.py와 함께 쓴다")
+    ap.add_argument("--big-ratio", type=float, default=0.0, help="큰 수 문제의 비율 (1이면 전부)")
     args = ap.parse_args()
 
-    train, test = generate(args.n, args.test_n, args.seed)
+    train, test = generate(args.n, args.test_n, args.seed, calc=args.calc, big_ratio=args.big_ratio)
     with open(args.out, "w", encoding="utf-8") as f:
         for row in train:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
     with open(args.test_out, "w", encoding="utf-8") as f:
         json.dump(test, f, ensure_ascii=False, indent=1)
     print(f"학습 {len(train)}개 → {args.out} | 평가 {len(test)}개 → {args.test_out}")
-    print("예시:", json.dumps(train[0]["messages"], ensure_ascii=False))
+    if train:
+        print("예시:", json.dumps(train[0]["messages"], ensure_ascii=False))
 
 
 if __name__ == "__main__":

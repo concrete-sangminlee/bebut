@@ -7,6 +7,7 @@
   python sample.py --ckpt checkpoints/base_1b/latest.pt --prompt "대한민국의 수도는"
   python sample.py --ckpt checkpoints/sft_1b/latest.pt --chat
   python sample.py --ckpt checkpoints/sft_1b/latest.pt --chat --repetition-penalty 1.1
+  python sample.py --ckpt checkpoints/calc/sft_1b/latest.pt --chat --calc   # 계산기 주석으로 학습한 모델
 
 대화 중 명령: /reset (기록 지우기), /system <내용> (시스템 프롬프트), /exit
 """
@@ -20,6 +21,7 @@ import time
 
 import torch
 
+from calc import CallHider, generate_with_calculator
 from chat import StreamDecoder, fit_messages, nfc
 from model import GPT
 from tokenizer.bpe import ByteBPETokenizer
@@ -146,30 +148,51 @@ def stream(model, tok, ids, args, stop_ids, out=sys.stdout, cache=None):
     """생성하며 바로 출력하고, 생성된 전체 텍스트와 토큰 수를 돌려준다.
 
     cache(model.new_cache())를 넘기면 지난 호출과 겹치는 앞부분의 K·V를 재사용한다.
+    args.calc면 '<<식='에 계산 결과를 넣고(calc.py), 화면에서는 주석을 숨긴다(--show-calc면 그대로).
+    돌려주는 텍스트는 주석이 든 원문이다 — 대화 기록으로 다시 넣을 때 모델이 쓴 그대로가 되게.
     """
     device = model.tok_emb.weight.device
     gen = None
     if args.seed is not None:
         gen = torch.Generator(device=device).manual_seed(args.seed)
-    dec = StreamDecoder(tok)
+    kw = dict(temperature=args.temperature, top_p=args.top_p, top_k=args.top_k, min_p=args.min_p,
+              repetition_penalty=args.repetition_penalty, generator=gen)
+    use_calc = getattr(args, "calc", False)
+    hider = CallHider() if use_calc and not getattr(args, "show_calc", False) else None
     pieces, n = [], 0
-    try:
-        for t in model.generate_stream(
-                torch.tensor([ids], device=device), args.max_tokens, args.temperature, args.top_p,
-                top_k=args.top_k, min_p=args.min_p, repetition_penalty=args.repetition_penalty,
-                stop_ids=stop_ids, generator=gen, cache=cache):
-            n += 1
-            piece = dec.push(int(t))
-            pieces.append(piece)
+
+    def show(piece):
+        piece = hider.push(piece) if hider is not None else piece
+        if piece:
             out.write(piece)
             out.flush()
+
+    if use_calc:
+        it = generate_with_calculator(model, tok, ids, args.max_tokens, stop_ids=stop_ids, cache=cache, **kw)
+        dec = None
+    else:
+        dec = StreamDecoder(tok)
+        it = ((int(t), None) for t in model.generate_stream(
+            torch.tensor([ids], device=device), args.max_tokens, stop_ids=stop_ids, cache=cache, **kw))
+    try:
+        for tid, piece in it:
+            if tid is not None:
+                n += 1
+            if dec is not None:
+                piece = dec.push(tid)
+            pieces.append(piece)
+            show(piece)
     except KeyboardInterrupt:
         # Ctrl+C는 지금 답만 멈춘다 — 예전엔 traceback과 함께 대화 전체(와 데운 캐시)를 잃었다. 캐시는
         # step을 다 끝낸 뒤에만 위치를 옮기므로 중간에 끊어도 다음 턴에 그대로 쓸 수 있다
         out.write(" (중지)")
-    tail = dec.flush()
-    out.write(tail + "\n")
-    return "".join(pieces) + tail, n
+    tail = dec.flush() if dec is not None else ""
+    pieces.append(tail)
+    show(tail)
+    if hider is not None:
+        out.write(hider.flush())
+    out.write("\n")
+    return "".join(pieces), n
 
 
 def prompt_ids(tok, text, max_seq_len, max_tokens):
@@ -233,6 +256,9 @@ def main():
     ap.add_argument("--verbose", action="store_true", help="토큰 수·속도 표시")
     ap.add_argument("--no-prefix-cache", action="store_true",
                     help="턴 사이 KV 캐시 재사용 끄기 (bf16에서 완전한 재현이 필요할 때)")
+    ap.add_argument("--calc", action="store_true",
+                    help="계산기 도구: '<<식='에 계산 결과를 넣는다 (계산기 주석으로 학습한 모델용, calc.py)")
+    ap.add_argument("--show-calc", action="store_true", help="계산기 주석(<<식=결과>>)을 숨기지 않고 보여준다")
     add_sampling_args(ap)
     args = ap.parse_args()
 

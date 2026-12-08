@@ -18,7 +18,7 @@ export = ["transformers", "gguf", "safetensors"]  # 내보내기 검증 · quant
 # 예전엔 build-system도 모듈 목록도 없어서 `pip install -e .`가 "Multiple top-level packages discovered in a
 # flat-layout"로 실패했다. 이 저장소는 저장소 루트에서 실행하는 스크립트 모음이라 최상위 모듈을 그대로 둔다
 [tool.setuptools]
-py-modules = ["bench", "bench_infer", "chat", "compare_evals", "dpo", "eval", "eval_milestones", "export_gguf",
+py-modules = ["bench", "bench_infer", "calc", "chat", "compare_evals", "dpo", "eval", "eval_milestones", "export_gguf",
               "export_hf", "final_eval", "gen_samples", "model", "sample", "serve", "sft", "sft_eval", "train"]
 packages = ["configs", "data", "evals", "tokenizer"]
 

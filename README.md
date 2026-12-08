@@ -158,13 +158,20 @@ pre-tokenizer"로 거부하기 때문입니다.
   전 과목·전 범주가 로드·채점되는 것을 확인했고, CI는 같은 스키마의 가짜 행으로 검사합니다
   (`BEBUT_NET_TESTS=1`이면 실제 데이터로).
 
-## 다음 단계: 계산 보완 · DPO
+## 다음 단계: 계산 보완 · 계산기 도구 · DPO
 
 ```bash
 # 계산 약점(0%) 보완 실험 — 풀이를 보여주는 산술 대화 2만 개를 SFT에 섞는다
 python -m data.make_math_sft --n 20000 --out data/math_sft.jsonl
-python sft.py --base checkpoints/base_1b/latest.pt --config sft_1b --extra-data data/math_sft.jsonl
-python sft_eval.py --questions evals/math_heldout_ko.json --skip-kobest --models 최종=checkpoints/sft_1b/latest.pt --out logs/sft_eval_math.json
+# 출력 폴더를 따로 — 같은 폴더면 기준 모델 checkpoints/sft_1b/latest.pt를 덮어쓰므로 sft.py가 멈춘다
+python sft.py --base checkpoints/base_1b/latest.pt --config sft_1b --extra-data data/math_sft.jsonl --out-dir checkpoints/math
+python sft_eval.py --questions evals/math_heldout_ko.json --skip-kobest --models 기준=checkpoints/sft_1b/latest.pt 산술=checkpoints/math/sft_1b/latest.pt --out logs/sft_eval_math.json
+
+# 계산기 도구 — 모델은 식만 쓰고(<<47*38=) 답은 런타임이 넣는다. 큰 수 평가셋은 자릿수 풀이로는 못 푸는 범위
+python -m data.make_math_sft --calc --big-ratio 0.3 --n 20000 --out data/math_sft_calc.jsonl --test-out /dev/null
+python sft.py --base checkpoints/base_1b/latest.pt --config sft_1b --extra-data data/math_sft_calc.jsonl --out-dir checkpoints/calc
+python sft_eval.py --questions evals/math_big_heldout_ko.json --skip-kobest --calc --models 계산기=checkpoints/calc/sft_1b/latest.pt --out logs/sft_eval_calc.json
+python sample.py --ckpt checkpoints/calc/sft_1b/latest.pt --chat --calc      # serve.py도 --calc
 
 # DPO — 같은 질문의 좋은 답·나쁜 답 쌍으로 선호를 학습 (prefs.jsonl은 직접 준비)
 python dpo.py --base checkpoints/sft_1b/latest.pt --config dpo_1b --data prefs.jsonl
@@ -175,6 +182,15 @@ python dpo.py --base checkpoints/sft_1b/latest.pt --config dpo_1b --data prefs.j
   `evals/math_heldout_ko.json`(200문항)은 학습 데이터와 **(연산, 피연산자) 조합이 겹치지 않게**
   해시로 나눴고, 기존 held-out 계산 5문항의 조합은 학습에서 뺍니다. 추가 데이터는 학습 쪽에만
   붙어 val 분할은 예전과 같습니다. 효과는 아직 측정하지 않았습니다.
+- **계산기 도구**([calc.py](calc.py))는 자리별 풀이로도 결국 틀리는 큰 수를 위한 것입니다. 학습 데이터의 풀이는
+  `47 × 38 = <<47*38=1786>>1786`처럼 생겼고, 생성 중 `<<식=`이 나오면 모델이 쓰려던 답 대신 계산 결과와
+  `>>`를 넣은 뒤 이어서 생성합니다. 모델은 바로 앞의 결과를 옮겨 쓰기만 하면 됩니다(GSM8K의 계산기 주석과
+  같은 방식). 화면과 API 응답에서는 주석을 숨겨 `47 × 38 = 1786`만 보입니다. 결과를 넣은 뒤 답 전체를 다시
+  토큰화해 학습 때와 같은 토큰열로 이어 가고, 앞부분의 KV 캐시는 그대로 씁니다. 식은 `eval`이 아니라
+  숫자 · 사칙연산 · 괄호만 허용하는 AST 계산기가 분수로 정확히 계산합니다(`0.1*3` = `3/10`, 거듭제곱 폭발은
+  거절). 대화 CLI · 서버 · `sft_eval.py`에서 `--calc`로 켭니다. 이 방식으로 학습한 모델에만 의미가 있고, 효과는
+  아직 측정하지 않았습니다. 큰 수 평가셋 `evals/math_big_heldout_ko.json`(200문항, 6자리 덧셈 · 4자리 × 3자리
+  곱셈 등)은 계산기 학습 데이터와 조합이 겹치지 않습니다.
 - **DPO**는 SFT 모델을 참조 모델로 두고(참조 로그확률은 학습 전에 한 번 계산) `-log σ(β·[(log π − log π_ref)(chosen) − (…)(rejected)])`를
   최소화합니다. 시작 loss가 정확히 ln 2인지, 로그확률·gradient가 직접 계산한 값과 같은지,
   실제 학습에서 선호가 생기는지를 테스트로 확인합니다. 데이터는 `{"prompt", "chosen", "rejected"}`,
@@ -287,7 +303,8 @@ tests/                   pytest — 추론, 채점 회귀, 데이터로더, 학�
 tokenizer/               byte-level BPE 구현·학습·테스트 + 학습된 64K vocab
 data/                    다운로드·정제·중복제거·품질분류·토크나이즈·데이터로더·산술 SFT 생성기
 configs/                 debug_30m · mid_125m · base_1b · sft_1b (+ 스모크·CI용)
-evals/                   자체 평가 문항(대화 36 · 산술 200) + 벤치마크 오염 검사(n-gram) + 통계(stats.py)
+calc.py                  계산기 도구 — 생성 중 '<<식='에 결과를 넣는다 (안전한 AST 계산, 화면에선 주석 숨김)
+evals/                   자체 평가 문항(대화 36 · 산술 200 · 큰 수 산술 200) + 벤치마크 오염 검사(n-gram) + 통계(stats.py)
                          + 원문 기준 bits-per-byte(text_bpb.py) + 양자화 품질(quant_quality.py)
 docs/                    결과 정리, 운영 가이드, 추론 가이드(실측), 그래프
 logs/                    학습 곡선, 마일스톤, 평가 결과 원본
@@ -311,7 +328,7 @@ grad_accum번 셌습니다 — 작은 배치일수록 불리한 측정이었고,
 ## 한계
 
 - **계산 불가** — 12+7을 14라고 답합니다. SFT 데이터에 정답이 붙은 산수가 거의 없던 탓으로 보고,
-  합성 산술 데이터로 보완하는 실험을 준비해 뒀습니다(위 "다음 단계" — 효과는 미측정).
+  합성 산술 데이터와 계산기 도구로 보완하는 실험을 준비해 뒀습니다(위 "다음 단계" — 효과는 미측정).
 - **드문 사실은 지어냅니다** — 산 높이, 화학식 같은 수치는 매번 다르게 답합니다.
 - **BoolQ는 미확인** — 전 구간 무작위 수준·한쪽 쏠림으로 기록했지만, 이는 채점 버그
   (`"예"`의 채점 토큰 0개)로 설명됩니다. 고친 채점기로 재측정해야 실제 능력을 알 수 있습니다.
