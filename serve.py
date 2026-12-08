@@ -24,6 +24,7 @@ base_url만 바꾸면 그대로 붙는다. 프레임워크(FastAPI 등) 없이 h
 사용:
   python serve.py --ckpt checkpoints/sft_1b/latest.pt            # http://127.0.0.1:8000
   python serve.py --ckpt ... --host 0.0.0.0 --api-key 비밀키       # 외부에 열 때는 키와 함께
+  python serve.py --ckpt checkpoints/calc/sft_1b/latest.pt --calc     # 계산기 주석으로 학습한 모델 (calc.py)
   curl localhost:8000/v1/chat/completions -H 'Content-Type: application/json' \\
        -d '{"messages":[{"role":"user","content":"안녕?"}],"stream":true}'
 
@@ -45,6 +46,7 @@ from urllib.parse import urlsplit
 import torch
 import torch.nn.functional as F
 
+from calc import CallHider, generate_with_calculator
 from chat import ROLES, StreamDecoder, fit_messages, nfc
 from sample import load_model, pick_device
 
@@ -62,8 +64,10 @@ TOP_LOGPROBS_MAX = 20  # OpenAI와 같은 상한
 class Engine:
     """모델 + 토크나이저 + 직렬화 락. HTTP와 무관한 생성 로직을 담아 테스트하기 쉽게 한다."""
 
-    def __init__(self, model, tok, name="bebut", prefix_cache=True, cache_slots=4):
+    def __init__(self, model, tok, name="bebut", prefix_cache=True, cache_slots=4, calculator=False):
         self.model, self.tok, self.name = model, tok, name
+        # 계산기 도구(calc.py): 대화 답의 '<<식='에 계산 결과를 넣고, 응답에서는 주석을 숨긴다
+        self.calculator = calculator
         self.lock = threading.Lock()
         # 요청 사이에 K·V를 재사용한다. 같은 대화를 이어가는 요청은 기록 전체를 다시 넣지만 앞부분이
         # 지난 요청과 같으므로 그 부분은 계산하지 않는다 (락 안에서만 쓰므로 스레드 안전).
@@ -133,6 +137,9 @@ class Engine:
         logprobs = self._logprobs_request(req, chat)
         if (logprobs is not None or echo) and req.get("stream"):
             raise BadRequest("logprobs · echo는 stream: false에서만 지원합니다")
+        if logprobs is not None and chat and self.calculator:
+            # 계산기가 넣은 글자는 모델이 생성한 토큰이 아니라 로그확률이 없고, 숨긴 주석과 토큰이 어긋난다
+            raise BadRequest("계산기(--calc)를 켠 서버의 대화 응답에는 logprobs를 지원하지 않습니다")
         # OpenAI는 max_tokens 대신 max_completion_tokens를 쓰라고 하고, 새 클라이언트는 그것만 보낸다
         mt_key = "max_completion_tokens" if req.get("max_completion_tokens") is not None else "max_tokens"
         temperature = num("temperature", 0.7, 0.0, 5.0)
@@ -236,21 +243,30 @@ class Engine:
                 last[:] = [F.log_softmax(logits[0].float(), dim=-1)]
         if p["max_tokens"] == 0:  # echo로 프롬프트만 채점하는 요청
             return "length", 0, 0
+        use_calc = self.calculator and chat
+        hider = CallHider() if use_calc else None
         with self.lock:
             cache = self._pick_cache(ids)
-            for t in self.model.generate_stream(
-                    torch.tensor([ids], device=self.device), p["max_tokens"], p["temperature"],
-                    p["top_p"], top_k=p["top_k"], min_p=p["min_p"],
-                    repetition_penalty=p["repetition_penalty"], stop_ids=stop_ids, generator=gen,
-                    cache=cache, logits_hook=hook):
-                n += 1
-                tid = int(t)
+            kw = dict(temperature=p["temperature"], top_p=p["top_p"], top_k=p["top_k"], min_p=p["min_p"],
+                      repetition_penalty=p["repetition_penalty"], generator=gen)
+            if use_calc:
+                it = generate_with_calculator(self.model, self.tok, ids, p["max_tokens"], stop_ids=stop_ids,
+                                              cache=cache, **kw)
+            else:
+                it = ((int(t), None) for t in self.model.generate_stream(
+                    torch.tensor([ids], device=self.device), p["max_tokens"], stop_ids=stop_ids,
+                    cache=cache, logits_hook=hook, **kw))
+            for tid, piece in it:
+                if tid is not None:
+                    n += 1
                 if tid in stop_ids:
                     finish = "stop"
                     break
-                if logprobs is not None:
-                    logprobs.append(_token_logprob(last[0], tid, p["logprobs"]))
-                buf += dec.push(tid)
+                if piece is None:
+                    piece = dec.push(tid)
+                    if logprobs is not None:
+                        logprobs.append(_token_logprob(last[0], tid, p["logprobs"]))
+                buf += hider.push(piece) if hider is not None else piece
                 hit = min((buf.find(s) for s in p["stop"] if s in buf), default=-1)
                 if hit >= 0:
                     buf, finish = buf[:hit], "stop"
@@ -262,6 +278,8 @@ class Engine:
             cached = cache.reused if cache is not None else 0
         if finish == "length":
             buf += dec.flush()
+            if hider is not None:
+                buf += hider.flush()
         if buf:
             yield buf
         return finish, n, cached
@@ -440,7 +458,7 @@ def make_handler(engine: Engine, verbose=False, api_key=None, cors_origin=None):
                 self.end_headers()
                 self.wfile.write(body)
             elif path == "/health":
-                self._json(200, {"status": "ok", "model": engine.name})
+                self._json(200, {"status": "ok", "model": engine.name, "calculator": engine.calculator})
             elif path == "/v1/models":
                 self._json(200, {"object": "list", "data": [self._model_card()]})
             elif path.startswith("/v1/models/"):  # client.models.retrieve(이름)
@@ -580,13 +598,16 @@ def main():
                     help="주면 /v1/* 요청에 'Authorization: Bearer <키>'가 있어야 한다 (환경변수 BEBUT_API_KEY)")
     ap.add_argument("--cors-origin", default=None,
                     help="다른 출처의 브라우저 페이지에 열 때 그 출처 (예: http://localhost:3000, 모두는 '*')")
+    ap.add_argument("--calc", action="store_true",
+                    help="계산기 도구: 대화 답의 '<<식='에 계산 결과를 넣는다 (계산기 주석으로 학습한 모델용, calc.py)")
     args = ap.parse_args()
 
     device = pick_device(args.device)
     dtype = {"auto": None, "fp32": torch.float32, "bf16": torch.bfloat16}[args.dtype]
     model, tok = load_model(args.ckpt, args.tokenizer, device, dtype)
     name = args.name or f"bebut-{model.meta.get('config', 'model')}"
-    srv = make_server(Engine(model, tok, name, prefix_cache=not args.no_prefix_cache, cache_slots=args.cache_slots),
+    srv = make_server(Engine(model, tok, name, prefix_cache=not args.no_prefix_cache, cache_slots=args.cache_slots,
+                             calculator=args.calc),
                       args.host, args.port, args.verbose, args.api_key, args.cors_origin)
     print(f"{name} 서빙 중 — http://{args.host}:{args.port}  (device {device}, "
           f"{next(model.parameters()).dtype}) | Ctrl+C 종료", flush=True)

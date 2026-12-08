@@ -226,14 +226,20 @@ def save_resume(ckpt_dir, model, opt, **state):
 
 
 def refuse_stale_resume(ckpt_dir):
-    """새로 시작(--base)하는데 출력 폴더에 이전 실행의 resume.pt가 남아 있으면 멈춘다.
+    """새로 시작(--base)하는데 출력 폴더에 이전 실행의 resume.pt나 완성된 모델(latest.pt)이 있으면 멈춘다.
 
-    그대로 두면, 새 실행이 첫 저장(save_every) 전에 죽었을 때 --resume이 '이전' 실행을 조용히
-    이어 간다 — 지문은 데이터와 설정만 보므로 시작 가중치가 달라도 통과한다."""
+    resume.pt를 그대로 두면, 새 실행이 첫 저장(save_every) 전에 죽었을 때 --resume이 '이전' 실행을 조용히
+    이어 간다 — 지문은 데이터와 설정만 보므로 시작 가중치가 달라도 통과한다.
+    latest.pt는 끝난 학습의 결과다. 예전엔 문서의 산술 보완 실험(--extra-data, 같은 --config sft_1b)이 기준
+    모델 checkpoints/sft_1b/latest.pt · epoch0.pt를 덮어써, 비교할 '보완 전' 모델이 사라졌다."""
     path = os.path.join(ckpt_dir, RESUME_FILE)
     if os.path.exists(path):
         raise SystemExit(f"{path}가 남아 있습니다 (중단된 이전 실행의 재개 상태). 이어서 하려면 --base 대신 "
                          f"--resume {path}, 새로 시작하려면 그 파일을 지우고 다시 실행하세요")
+    done = os.path.join(ckpt_dir, "latest.pt")
+    if os.path.exists(done):
+        raise SystemExit(f"{done}가 이미 있습니다 (끝난 학습의 모델). 덮어쓰지 않습니다 — 다른 실험이면 "
+                         f"--out-dir을 바꾸고(예: --out-dir checkpoints/math), 정말 다시 학습하려면 그 폴더를 비우세요")
 
 
 def load_resume(path, model, opt, config, fingerprint):

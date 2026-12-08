@@ -140,6 +140,12 @@ def test_sft_resume_is_bit_exact(tmp_path, tiny_tok):
                                ensure_ascii=False) + "\n")
 
     _run_sft(tmp_path, "full", "--base", base)
+    # 끝난 학습의 폴더에서 --base로 다시 시작하면 완성된 모델을 덮어쓰지 않고 멈춘다 — 예전엔 문서의 산술
+    # 보완 실험이 같은 --config로 기준 모델 checkpoints/sft_1b/latest.pt를 덮어썼다
+    latest = tmp_path / "full" / "ci_tiny_sft" / "latest.pt"
+    before = os.path.getmtime(latest)
+    r = _run_sft(tmp_path, "full", "--base", base, ok=False)
+    assert "덮어쓰지 않습니다" in r.stdout + r.stderr and os.path.getmtime(latest) == before
     resume = str(tmp_path / "split" / "ci_tiny_sft" / "resume.pt")
     r = _run_sft(tmp_path, "split", "--base", base, "--stop-after", "5")
     assert "step 5에서 정지" in r.stdout and os.path.exists(resume)

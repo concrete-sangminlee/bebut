@@ -295,7 +295,8 @@ annealing 직전/최종 · 베이스/SFT를 같은 문항끼리 짝 비교해 �
 | ① 다른 한국어 모델과 비교하면? | `python -m evals.text_bpb --ckpt … --baseline logs/text_bpb.json` — 같은 원문의 **bits-per-byte** (토크나이저와 무관, §9) | §9의 공개 모델 기준값 |
 | ① 전문 지식·한국 문화 지식은? | `final_eval.py --exclude-ids evals/contaminated_ids.json`의 **KMMLU**(45과목, 5-shot)·**HAE-RAE**(6범주) — 리더보드와 비교하려면 `--format mc` | 무작위 25%(KMMLU)·20~25%(HAE-RAE), 공개된 다른 모델 점수 |
 | ① 양자화가 품질을 얼마나 깎나? | `python -m evals.quant_quality --ckpt …` (F16 · Q8_0 · Q4_0의 perplexity 변화) | 구조가 같은 공개 모델의 실측 ([INFERENCE.md](INFERENCE.md)) |
-| 합성 산술 데이터로 계산이 되나? | `--extra-data data/math_sft.jsonl`로 SFT → `evals/math_heldout_ko.json` 200문항 | 기존 SFT 모델의 같은 200문항 |
+| 합성 산술 데이터로 계산이 되나? | `--extra-data data/math_sft.jsonl --out-dir checkpoints/math`로 SFT → `evals/math_heldout_ko.json` 200문항 | 기존 SFT 모델의 같은 200문항 |
+| 계산기 도구로 큰 수도 맞히나? | `make_math_sft --calc --big-ratio 0.3`으로 SFT → `sft_eval.py --calc --questions evals/math_big_heldout_ko.json` (README "다음 단계") | 같은 모델의 `--calc` 없는 점수, 자릿수 풀이 모델 |
 | DPO가 대화 품질을 올리나? | `dpo.py` → `sft_eval.py` (멈춤·반복·정답률) + KOBEST | SFT 최종 |
 | 반복 억제가 반복 루프를 줄이나? | `sft_eval.py --repetition-penalty 1.1` | 같은 모델, 1.0 |
 | ① 학습 중 본 기출 문항을 기억하나? | `final_eval.py --exclude-ids evals/contaminated_ids.json`의 `excluded_acc` (오염 KMMLU 678문항만의 점수, §8) | 같은 모델의 나머지 문항 점수 |

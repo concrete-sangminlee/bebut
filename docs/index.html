@@ -312,8 +312,10 @@ python export_hf.py --ckpt checkpoints/sft_1b/latest.pt --out hf/bebut-1.2b-sft
 python export_gguf.py --ckpt checkpoints/sft_1b/latest.pt --out gguf/bebut.gguf --type q8_0
 cd gguf && ollama create bebut -f Modelfile && ollama run bebut
 
-# 다음 단계: 계산 보완 SFT, DPO
+# 다음 단계: 계산 보완 SFT, 계산기 도구, DPO
 python -m data.make_math_sft --n 20000 --out data/math_sft.jsonl
+python -m data.make_math_sft --calc --big-ratio 0.3 --out data/math_sft_calc.jsonl --test-out /dev/null
+python serve.py --ckpt checkpoints/calc/sft_1b/latest.pt --calc   # 식은 모델이, 계산은 런타임이
 python dpo.py --base checkpoints/sft_1b/latest.pt --config dpo_1b --data prefs.jsonl</pre>
       <p style="color:var(--text-dim); font-size:14px;">
         API 서버는 표준 라이브러리만으로 <code>/v1/chat/completions</code>(SSE 스트리밍)·<code>/v1/completions</code>·<code>/v1/models</code>를

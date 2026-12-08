@@ -1,0 +1,3002 @@
+[
+ {
+  "type": "계산",
+  "q": "865546에서 66213을 빼면 얼마야?",
+  "a": [
+   "799333"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 865546,
+   "b": 66213,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "389119 더하기 875349는 얼마야?",
+  "a": [
+   "1264468"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 389119,
+   "b": 875349,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "734293과 411282를 더하면?",
+  "a": [
+   "1145575"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 734293,
+   "b": 411282,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "405834 ÷ 78은 얼마인가요?",
+  "a": [
+   "5203"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 405834,
+   "b": 78,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "83914 + 353234 = ?",
+  "a": [
+   "437148"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 83914,
+   "b": 353234,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "937932 - 511935 = ?",
+  "a": [
+   "425997"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 937932,
+   "b": 511935,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "216729 + 715076은 얼마인가요?",
+  "a": [
+   "931805"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 216729,
+   "b": 715076,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "9309 곱하기 943은 얼마야?",
+  "a": [
+   "8778387"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 9309,
+   "b": 943,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "2933 * 224 = ?",
+  "a": [
+   "656992"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 2933,
+   "b": 224,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "667186과 592907의 차를 구해줘.",
+  "a": [
+   "74279"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 667186,
+   "b": 592907,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "362340 / 99 = ?",
+  "a": [
+   "3660"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 362340,
+   "b": 99,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "2491 * 119 = ?",
+  "a": [
+   "296429"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 2491,
+   "b": 119,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "950779와 792274를 더하면?",
+  "a": [
+   "1743053"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 950779,
+   "b": 792274,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "846826에서 22476을 빼면 얼마야?",
+  "a": [
+   "824350"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 846826,
+   "b": 22476,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "471903에 649791을 더하면 얼마야?",
+  "a": [
+   "1121694"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 471903,
+   "b": 649791,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "136372와 100988의 차를 구해줘.",
+  "a": [
+   "35384"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 136372,
+   "b": 100988,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "147500 ÷ 20은 얼마인가요?",
+  "a": [
+   "7375"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 147500,
+   "b": 20,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "504433에서 205978을 빼면 얼마야?",
+  "a": [
+   "298455"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 504433,
+   "b": 205978,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "7122 × 483은 얼마인가요?",
+  "a": [
+   "3439926"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 7122,
+   "b": 483,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "3315 × 269는 얼마인가요?",
+  "a": [
+   "891735"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 3315,
+   "b": 269,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "150912 / 36 = ?",
+  "a": [
+   "4192"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 150912,
+   "b": 36,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "765063 - 559660은 얼마인가요?",
+  "a": [
+   "205403"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 765063,
+   "b": 559660,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "262299와 600322를 더하면?",
+  "a": [
+   "862621"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 262299,
+   "b": 600322,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "8489 * 969 = ?",
+  "a": [
+   "8225841"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 8489,
+   "b": 969,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "579942 ÷ 58은 얼마인가요?",
+  "a": [
+   "9999"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 579942,
+   "b": 58,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "851381 빼기 277980은?",
+  "a": [
+   "573401"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 851381,
+   "b": 277980,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "355094와 165480의 합을 구해줘.",
+  "a": [
+   "520574"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 355094,
+   "b": 165480,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "7924 * 993 = ?",
+  "a": [
+   "7868532"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 7924,
+   "b": 993,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "88900을 35로 나누면 얼마야?",
+  "a": [
+   "2540"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 88900,
+   "b": 35,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "453222를 63으로 나누면 얼마야?",
+  "a": [
+   "7194"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 453222,
+   "b": 63,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "2380 * 946 = ?",
+  "a": [
+   "2251480"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 2380,
+   "b": 946,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "679801과 732980을 더하면?",
+  "a": [
+   "1412781"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 679801,
+   "b": 732980,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "975634 더하기 842318은 얼마야?",
+  "a": [
+   "1817952"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 975634,
+   "b": 842318,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "648434와 151616의 차를 구해줘.",
+  "a": [
+   "496818"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 648434,
+   "b": 151616,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "239044 나누기 52는?",
+  "a": [
+   "4597"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 239044,
+   "b": 52,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "274688 / 58 = ?",
+  "a": [
+   "4736"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 274688,
+   "b": 58,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "652581에 888209를 더하면 얼마야?",
+  "a": [
+   "1540790"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 652581,
+   "b": 888209,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "109272 더하기 750566은 얼마야?",
+  "a": [
+   "859838"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 109272,
+   "b": 750566,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "80237 나누기 41은?",
+  "a": [
+   "1957"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 80237,
+   "b": 41,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "4245 * 124 = ?",
+  "a": [
+   "526380"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 4245,
+   "b": 124,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "3608 * 403 = ?",
+  "a": [
+   "1454024"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 3608,
+   "b": 403,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "451647 더하기 260921은 얼마야?",
+  "a": [
+   "712568"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 451647,
+   "b": 260921,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "555496 - 235243은 얼마인가요?",
+  "a": [
+   "320253"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 555496,
+   "b": 235243,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "878450 빼기 329975는?",
+  "a": [
+   "548475"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 878450,
+   "b": 329975,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "30086을 49로 나누면 얼마야?",
+  "a": [
+   "614"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 30086,
+   "b": 49,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "61447 ÷ 43은 얼마인가요?",
+  "a": [
+   "1429"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 61447,
+   "b": 43,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "931000과 896595의 합을 구해줘.",
+  "a": [
+   "1827595"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 931000,
+   "b": 896595,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "821544에서 314929를 빼면 얼마야?",
+  "a": [
+   "506615"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 821544,
+   "b": 314929,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "71291에 727791을 더하면 얼마야?",
+  "a": [
+   "799082"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 71291,
+   "b": 727791,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "5449 * 369 = ?",
+  "a": [
+   "2010681"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 5449,
+   "b": 369,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "383537 나누기 77은?",
+  "a": [
+   "4981"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 383537,
+   "b": 77,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "676180 + 608341 = ?",
+  "a": [
+   "1284521"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 676180,
+   "b": 608341,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "8963 * 68 = ?",
+  "a": [
+   "609484"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 8963,
+   "b": 68,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "151704에 676582를 더하면 얼마야?",
+  "a": [
+   "828286"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 151704,
+   "b": 676582,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "1166과 158을 곱하면?",
+  "a": [
+   "184228"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 1166,
+   "b": 158,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "7826 × 423은 얼마인가요?",
+  "a": [
+   "3310398"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 7826,
+   "b": 423,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "553877에서 533475를 빼면 얼마야?",
+  "a": [
+   "20402"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 553877,
+   "b": 533475,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "121622 더하기 936907은 얼마야?",
+  "a": [
+   "1058529"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 121622,
+   "b": 936907,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "928476 - 240402는 얼마인가요?",
+  "a": [
+   "688074"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 928476,
+   "b": 240402,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "972512와 960732의 차를 구해줘.",
+  "a": [
+   "11780"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 972512,
+   "b": 960732,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "151970 + 543323 = ?",
+  "a": [
+   "695293"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 151970,
+   "b": 543323,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "84949 / 17 = ?",
+  "a": [
+   "4997"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 84949,
+   "b": 17,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "721800 - 610404 = ?",
+  "a": [
+   "111396"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 721800,
+   "b": 610404,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "171843 - 156199 = ?",
+  "a": [
+   "15644"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 171843,
+   "b": 156199,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "6693 곱하기 411은 얼마야?",
+  "a": [
+   "2750823"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 6693,
+   "b": 411,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "442 * 407 = ?",
+  "a": [
+   "179894"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 442,
+   "b": 407,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "743345와 270586을 더하면?",
+  "a": [
+   "1013931"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 743345,
+   "b": 270586,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "475826 더하기 138382는 얼마야?",
+  "a": [
+   "614208"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 475826,
+   "b": 138382,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "316871 더하기 932994는 얼마야?",
+  "a": [
+   "1249865"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 316871,
+   "b": 932994,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "183765 - 122960은 얼마인가요?",
+  "a": [
+   "60805"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 183765,
+   "b": 122960,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "353700 ÷ 90은 얼마인가요?",
+  "a": [
+   "3930"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 353700,
+   "b": 90,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "91255에 363946을 더하면 얼마야?",
+  "a": [
+   "455201"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 91255,
+   "b": 363946,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "250995 ÷ 87은 얼마인가요?",
+  "a": [
+   "2885"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 250995,
+   "b": 87,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "634281과 34538을 더하면?",
+  "a": [
+   "668819"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 634281,
+   "b": 34538,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "555458과 459496의 차를 구해줘.",
+  "a": [
+   "95962"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 555458,
+   "b": 459496,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "209904 나누기 48은?",
+  "a": [
+   "4373"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 209904,
+   "b": 48,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "173313 나누기 63은?",
+  "a": [
+   "2751"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 173313,
+   "b": 63,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "103380을 15로 나누면 얼마야?",
+  "a": [
+   "6892"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 103380,
+   "b": 15,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "400672 / 76 = ?",
+  "a": [
+   "5272"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 400672,
+   "b": 76,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "137038과 529385를 더하면?",
+  "a": [
+   "666423"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 137038,
+   "b": 529385,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "494743과 82760의 합을 구해줘.",
+  "a": [
+   "577503"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 494743,
+   "b": 82760,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "116402 + 322325 = ?",
+  "a": [
+   "438727"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 116402,
+   "b": 322325,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "117750을 25로 나누면 얼마야?",
+  "a": [
+   "4710"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 117750,
+   "b": 25,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "5639 * 615 = ?",
+  "a": [
+   "3467985"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 5639,
+   "b": 615,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "298708 나누기 53은?",
+  "a": [
+   "5636"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 298708,
+   "b": 53,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "3187 곱하기 796은 얼마야?",
+  "a": [
+   "2536852"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 3187,
+   "b": 796,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "8698 × 646은 얼마인가요?",
+  "a": [
+   "5618908"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 8698,
+   "b": 646,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "300352를 64로 나누면 얼마야?",
+  "a": [
+   "4693"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 300352,
+   "b": 64,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "987012 - 284829 = ?",
+  "a": [
+   "702183"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 987012,
+   "b": 284829,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "203941과 174372의 차를 구해줘.",
+  "a": [
+   "29569"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 203941,
+   "b": 174372,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "66216 ÷ 62는 얼마인가요?",
+  "a": [
+   "1068"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 66216,
+   "b": 62,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "69190 / 22 = ?",
+  "a": [
+   "3145"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 69190,
+   "b": 22,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "43878에 414671을 더하면 얼마야?",
+  "a": [
+   "458549"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 43878,
+   "b": 414671,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "50386 나누기 59는?",
+  "a": [
+   "854"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 50386,
+   "b": 59,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "253899 빼기 64224는?",
+  "a": [
+   "189675"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 253899,
+   "b": 64224,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "424904에 778858을 더하면 얼마야?",
+  "a": [
+   "1203762"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 424904,
+   "b": 778858,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "4032 곱하기 178은 얼마야?",
+  "a": [
+   "717696"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 4032,
+   "b": 178,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "501713과 549395의 합을 구해줘.",
+  "a": [
+   "1051108"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 501713,
+   "b": 549395,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "701120 + 454966은 얼마인가요?",
+  "a": [
+   "1156086"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 701120,
+   "b": 454966,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "6148 × 766은 얼마인가요?",
+  "a": [
+   "4709368"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 6148,
+   "b": 766,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "800498과 667800의 합을 구해줘.",
+  "a": [
+   "1468298"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 800498,
+   "b": 667800,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "7150 × 898은 얼마인가요?",
+  "a": [
+   "6420700"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 7150,
+   "b": 898,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "551042와 693677의 합을 구해줘.",
+  "a": [
+   "1244719"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 551042,
+   "b": 693677,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "751778과 19710의 차를 구해줘.",
+  "a": [
+   "732068"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 751778,
+   "b": 19710,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "172449 빼기 21590은?",
+  "a": [
+   "150859"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 172449,
+   "b": 21590,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "376052에 268820을 더하면 얼마야?",
+  "a": [
+   "644872"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 376052,
+   "b": 268820,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "304453 + 656207 = ?",
+  "a": [
+   "960660"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 304453,
+   "b": 656207,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "884013과 30954의 차를 구해줘.",
+  "a": [
+   "853059"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 884013,
+   "b": 30954,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "401962 - 9142는 얼마인가요?",
+  "a": [
+   "392820"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 401962,
+   "b": 9142,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "638369와 416472의 차를 구해줘.",
+  "a": [
+   "221897"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 638369,
+   "b": 416472,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "631778에서 167916을 빼면 얼마야?",
+  "a": [
+   "463862"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 631778,
+   "b": 167916,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "915794와 263245의 합을 구해줘.",
+  "a": [
+   "1179039"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 915794,
+   "b": 263245,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "6757 곱하기 595는 얼마야?",
+  "a": [
+   "4020415"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 6757,
+   "b": 595,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "204498 나누기 54는?",
+  "a": [
+   "3787"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 204498,
+   "b": 54,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "269527 - 115019 = ?",
+  "a": [
+   "154508"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 269527,
+   "b": 115019,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "635539와 568983의 차를 구해줘.",
+  "a": [
+   "66556"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 635539,
+   "b": 568983,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "584 곱하기 448은 얼마야?",
+  "a": [
+   "261632"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 584,
+   "b": 448,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "2972와 136을 곱하면?",
+  "a": [
+   "404192"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 2972,
+   "b": 136,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "972741 - 635114는 얼마인가요?",
+  "a": [
+   "337627"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 972741,
+   "b": 635114,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "93744 / 42 = ?",
+  "a": [
+   "2232"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 93744,
+   "b": 42,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "687909 / 87 = ?",
+  "a": [
+   "7907"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 687909,
+   "b": 87,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "8296 * 310 = ?",
+  "a": [
+   "2571760"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 8296,
+   "b": 310,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "7354 곱하기 313은 얼마야?",
+  "a": [
+   "2301802"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 7354,
+   "b": 313,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "183456 나누기 39는?",
+  "a": [
+   "4704"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 183456,
+   "b": 39,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "7512와 384를 곱하면?",
+  "a": [
+   "2884608"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 7512,
+   "b": 384,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "667458 / 99 = ?",
+  "a": [
+   "6742"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 667458,
+   "b": 99,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "2383 * 808 = ?",
+  "a": [
+   "1925464"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 2383,
+   "b": 808,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "9275와 226을 곱하면?",
+  "a": [
+   "2096150"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 9275,
+   "b": 226,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "344322 나누기 74는?",
+  "a": [
+   "4653"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 344322,
+   "b": 74,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "289 곱하기 68은 얼마야?",
+  "a": [
+   "19652"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 289,
+   "b": 68,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "855992 + 989276 = ?",
+  "a": [
+   "1845268"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 855992,
+   "b": 989276,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "490312 더하기 61416은 얼마야?",
+  "a": [
+   "551728"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 490312,
+   "b": 61416,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "210366 / 58 = ?",
+  "a": [
+   "3627"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 210366,
+   "b": 58,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "9879 곱하기 645는 얼마야?",
+  "a": [
+   "6371955"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 9879,
+   "b": 645,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "2812와 474를 곱하면?",
+  "a": [
+   "1332888"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 2812,
+   "b": 474,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "923957 + 503975는 얼마인가요?",
+  "a": [
+   "1427932"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 923957,
+   "b": 503975,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "269710과 403184를 더하면?",
+  "a": [
+   "672894"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 269710,
+   "b": 403184,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "3042 × 804는 얼마인가요?",
+  "a": [
+   "2445768"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 3042,
+   "b": 804,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "269760을 32로 나누면 얼마야?",
+  "a": [
+   "8430"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 269760,
+   "b": 32,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "414681 나누기 47은?",
+  "a": [
+   "8823"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 414681,
+   "b": 47,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "305338에 327951을 더하면 얼마야?",
+  "a": [
+   "633289"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 305338,
+   "b": 327951,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "415856 나누기 47은?",
+  "a": [
+   "8848"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 415856,
+   "b": 47,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "89797에서 21103을 빼면 얼마야?",
+  "a": [
+   "68694"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 89797,
+   "b": 21103,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "692566 나누기 98은?",
+  "a": [
+   "7067"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 692566,
+   "b": 98,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "474581에 190697을 더하면 얼마야?",
+  "a": [
+   "665278"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 474581,
+   "b": 190697,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "136908 - 136536은 얼마인가요?",
+  "a": [
+   "372"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 136908,
+   "b": 136536,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "861930을 90으로 나누면 얼마야?",
+  "a": [
+   "9577"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 861930,
+   "b": 90,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "705050 - 192017은 얼마인가요?",
+  "a": [
+   "513033"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 705050,
+   "b": 192017,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "618684 ÷ 66은 얼마인가요?",
+  "a": [
+   "9374"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 618684,
+   "b": 66,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "10899와 989580을 더하면?",
+  "a": [
+   "1000479"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 10899,
+   "b": 989580,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "584710을 70으로 나누면 얼마야?",
+  "a": [
+   "8353"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 584710,
+   "b": 70,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "207973에서 83805를 빼면 얼마야?",
+  "a": [
+   "124168"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 207973,
+   "b": 83805,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "686128 - 599785 = ?",
+  "a": [
+   "86343"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 686128,
+   "b": 599785,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "9979 곱하기 486은 얼마야?",
+  "a": [
+   "4849794"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 9979,
+   "b": 486,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "169069에서 157268을 빼면 얼마야?",
+  "a": [
+   "11801"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 169069,
+   "b": 157268,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "9274와 273을 곱하면?",
+  "a": [
+   "2531802"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 9274,
+   "b": 273,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "399554 - 342163 = ?",
+  "a": [
+   "57391"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 399554,
+   "b": 342163,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "453243 - 341641은 얼마인가요?",
+  "a": [
+   "111602"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 453243,
+   "b": 341641,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "159505 나누기 73은?",
+  "a": [
+   "2185"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 159505,
+   "b": 73,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "307305와 58528의 차를 구해줘.",
+  "a": [
+   "248777"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 307305,
+   "b": 58528,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "97185를 93으로 나누면 얼마야?",
+  "a": [
+   "1045"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 97185,
+   "b": 93,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "893802 빼기 822434는?",
+  "a": [
+   "71368"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 893802,
+   "b": 822434,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "2094와 834를 곱하면?",
+  "a": [
+   "1746396"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 2094,
+   "b": 834,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "886957 빼기 392033은?",
+  "a": [
+   "494924"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 886957,
+   "b": 392033,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "419796 ÷ 92는 얼마인가요?",
+  "a": [
+   "4563"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 419796,
+   "b": 92,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "248207 + 287431 = ?",
+  "a": [
+   "535638"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 248207,
+   "b": 287431,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "945809 - 22958은 얼마인가요?",
+  "a": [
+   "922851"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 945809,
+   "b": 22958,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "228613 나누기 77은?",
+  "a": [
+   "2969"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 228613,
+   "b": 77,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "5247과 250966의 합을 구해줘.",
+  "a": [
+   "256213"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 5247,
+   "b": 250966,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "7587 * 927 = ?",
+  "a": [
+   "7033149"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 7587,
+   "b": 927,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "125862에 154998을 더하면 얼마야?",
+  "a": [
+   "280860"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 125862,
+   "b": 154998,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "72704 + 22626 = ?",
+  "a": [
+   "95330"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 72704,
+   "b": 22626,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "191348 - 12058은 얼마인가요?",
+  "a": [
+   "179290"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 191348,
+   "b": 12058,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "867394를 89로 나누면 얼마야?",
+  "a": [
+   "9746"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 867394,
+   "b": 89,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "573210 나누기 90은?",
+  "a": [
+   "6369"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 573210,
+   "b": 90,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "350632 + 985465 = ?",
+  "a": [
+   "1336097"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 350632,
+   "b": 985465,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "987431과 511876을 더하면?",
+  "a": [
+   "1499307"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 987431,
+   "b": 511876,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "601 곱하기 151은 얼마야?",
+  "a": [
+   "90751"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 601,
+   "b": 151,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "9278 × 330은 얼마인가요?",
+  "a": [
+   "3061740"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 9278,
+   "b": 330,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "439025를 85로 나누면 얼마야?",
+  "a": [
+   "5165"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 439025,
+   "b": 85,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "134520 나누기 15는?",
+  "a": [
+   "8968"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 134520,
+   "b": 15,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "358319 나누기 43은?",
+  "a": [
+   "8333"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 358319,
+   "b": 43,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "137011과 699811을 더하면?",
+  "a": [
+   "836822"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 137011,
+   "b": 699811,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "869779에서 405787을 빼면 얼마야?",
+  "a": [
+   "463992"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 869779,
+   "b": 405787,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "766585 - 290311은 얼마인가요?",
+  "a": [
+   "476274"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 766585,
+   "b": 290311,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "410905와 111625의 차를 구해줘.",
+  "a": [
+   "299280"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 410905,
+   "b": 111625,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "995 곱하기 687은 얼마야?",
+  "a": [
+   "683565"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 995,
+   "b": 687,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "29502 빼기 9439는?",
+  "a": [
+   "20063"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 29502,
+   "b": 9439,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "6661 × 916은 얼마인가요?",
+  "a": [
+   "6101476"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 6661,
+   "b": 916,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "6426 * 364 = ?",
+  "a": [
+   "2339064"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "mul",
+   "a": 6426,
+   "b": 364,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "252078에서 70333을 빼면 얼마야?",
+  "a": [
+   "181745"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 252078,
+   "b": 70333,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "126320과 26413의 차를 구해줘.",
+  "a": [
+   "99907"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 126320,
+   "b": 26413,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "661673 - 556045는 얼마인가요?",
+  "a": [
+   "105628"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 661673,
+   "b": 556045,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "732784 - 383051 = ?",
+  "a": [
+   "349733"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 732784,
+   "b": 383051,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "370508 - 167907 = ?",
+  "a": [
+   "202601"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 370508,
+   "b": 167907,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "702390 - 10347은 얼마인가요?",
+  "a": [
+   "692043"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 702390,
+   "b": 10347,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "630123과 253254의 합을 구해줘.",
+  "a": [
+   "883377"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "add",
+   "a": 630123,
+   "b": 253254,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "221300을 25로 나누면 얼마야?",
+  "a": [
+   "8852"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 221300,
+   "b": 25,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "838842 - 480459는 얼마인가요?",
+  "a": [
+   "358383"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "sub",
+   "a": 838842,
+   "b": 480459,
+   "word": false,
+   "big": true
+  }
+ },
+ {
+  "type": "계산",
+  "q": "169776 나누기 27은?",
+  "a": [
+   "6288"
+  ],
+  "match": "last_number",
+  "meta": {
+   "op": "div",
+   "a": 169776,
+   "b": 27,
+   "word": false,
+   "big": true
+  }
+ }
+]

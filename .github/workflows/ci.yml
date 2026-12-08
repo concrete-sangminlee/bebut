@@ -43,7 +43,7 @@ jobs:
       - name: 패키지 설치 (pip install -e . 후 저장소 밖에서 import)
         run: |
           pip install --no-deps -e .
-          cd / && python -c "import model, chat, sample, export_gguf, tokenizer.bpe, data.clean, evals.stats"
+          cd / && python -c "import model, calc, chat, sample, export_gguf, tokenizer.bpe, data.clean, evals.stats"
 
       - name: BPE 토크나이저 테스트
         run: python -m tokenizer.test_bpe

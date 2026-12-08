@@ -17,6 +17,8 @@ README·RESULTS가 인용하는 기준값이라, 그걸 다시 만들 때만 --o
   python sft_eval.py --models 최종=checkpoints/sft_1b/latest.pt --repetition-penalty 1.1 --out logs/sft_rep11.json
   python sft_eval.py --skip-kobest                     # 대화 평가만 (빠름)
   python sft_eval.py --benches copa boolq hellaswag wic sentineg kmmlu haerae   # 표준 벤치마크까지
+  python sft_eval.py --questions evals/math_big_heldout_ko.json --skip-kobest --calc \
+      --models 계산기=checkpoints/calc/sft_1b/latest.pt
   python sft_eval.py --rescore logs/sft_eval.json --exclude-ids evals/contaminated_ids.json --out logs/sft_eval.json
 """
 import argparse
@@ -28,6 +30,7 @@ from collections import Counter
 
 import torch
 
+from calc import generate_with_calculator, strip_calls
 from chat import encode_prompt
 from eval import BENCHMARKS, load_exclude, run_benchmarks
 from evals.stats import print_comparisons, wilson_ci
@@ -131,22 +134,39 @@ def repetitive(ans):
     return any(c >= 3 for c in Counter(sents).values())
 
 
-def chat_eval(model, tok, questions, max_new, repetition_penalty=1.0, excluded=()):
+def chat_eval(model, tok, questions, max_new, repetition_penalty=1.0, excluded=(), calc=False):
     """excluded: 채점에서 뺄 문항 번호(evals/contamination.py가 학습 데이터에서 찾은 것). 빼되
     따로 정답률을 남긴다. 멈춤은 대화 CLI·서버와 같이 <|im_end|>와 <|eos|> 둘 다로 본다
-    (예전엔 <|im_end|>만 봐서 <|eos|> 뒤까지 생성해 채점했다)."""
+    (예전엔 <|im_end|>만 봐서 <|eos|> 뒤까지 생성해 채점했다).
+    calc면 계산기 도구(calc.py)를 켜고 생성한다 — 채점은 주석을 지운 답으로, 원문은 'raw'에 남긴다."""
     stops = [tok.special_tokens["<|im_end|>"], tok.special_tokens["<|eos|>"]]
     device = model.tok_emb.weight.device
     rows = []
     for q in questions:
         ids = encode_prompt(tok, [{"role": "user", "content": q["q"]}])
-        out = model.generate(torch.tensor([ids], device=device), max_new, temperature=0.0,
-                             eos_id=stops, repetition_penalty=repetition_penalty)
-        gen = out[0, len(ids):].tolist()
-        cut = next((j for j, t in enumerate(gen) if t in stops), None)
-        ans = tok.decode(gen[:cut]).strip()
-        rows.append({"type": q["type"], "q": q["q"], "answer": ans, "stopped": cut is not None,
-                     "repetitive": repetitive(ans)})
+        extra = {}
+        if calc:
+            it = generate_with_calculator(model, tok, ids, max_new, stop_ids=stops, temperature=0.0,
+                                          repetition_penalty=repetition_penalty)
+            stopped = False
+            while True:
+                try:
+                    tid, _ = next(it)
+                    stopped |= tid in stops
+                except StopIteration as e:
+                    info = e.value
+                    break
+            raw = info["text"].strip()
+            ans = strip_calls(raw).strip()
+            extra = {"raw": raw, "calls": info["calls"]}
+        else:
+            out = model.generate(torch.tensor([ids], device=device), max_new, temperature=0.0,
+                                 eos_id=stops, repetition_penalty=repetition_penalty)
+            gen = out[0, len(ids):].tolist()
+            cut = next((j for j, t in enumerate(gen) if t in stops), None)
+            ans, stopped = tok.decode(gen[:cut]).strip(), cut is not None
+        rows.append({"type": q["type"], "q": q["q"], "answer": ans, "stopped": stopped,
+                     "repetitive": repetitive(ans), **extra})
     return rescore({"answers": rows}, questions, excluded)
 
 
@@ -192,6 +212,8 @@ def main():
     ap.add_argument("--max-new", type=int, default=150)
     ap.add_argument("--repetition-penalty", type=float, default=1.0)
     ap.add_argument("--shots", type=int, default=2)
+    ap.add_argument("--calc", action="store_true",
+                    help="계산기 도구를 켜고 대화 평가 (계산기 주석으로 학습한 모델 — calc.py)")
     ap.add_argument("--skip-kobest", action="store_true", help="벤치마크를 모두 건너뛴다")
     ap.add_argument("--benches", nargs="+", choices=BENCHMARKS,
                     default=["copa", "boolq", "hellaswag", "wic", "sentineg"], help="kmmlu·haerae도 넣을 수 있다")
@@ -231,7 +253,8 @@ def main():
         model, tok = load_model(path, args.tokenizer, device, torch.float32)
         print(f"\n===== {label} ({path}) =====", flush=True)
         r = chat_eval(model, tok, questions, args.max_new, args.repetition_penalty,
-                      excluded_items(exclude, args.questions))
+                      excluded_items(exclude, args.questions), calc=args.calc)
+        r["calc"] = args.calc
         print(f"  대화 정답률(비오염) {r['heldout_acc']}% | 유형별 {r['by_type']}", flush=True)
         print(f"  스스로 멈춤 {r['stop_rate']}% | 반복 루프 {r['repeat_rate']}%", flush=True)
         answers_md.append(f"\n## {label}\n")
