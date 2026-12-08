@@ -7,13 +7,17 @@ SFT(KoAlpaca · KULLM v2), annealing 교과서(maywell/korean_textbooks 17개 �
 위키백과(사전학습 1.1% — 260M에서 소진 · annealing 15%), 나무위키(annealing 15%), 사전학습 웹
 (FineWeb-2 ko train 전체, 사전학습 82% · annealing 23%). 영어 FineWeb-Edu만 대상에 없다.
 
-방법 (GPT-3·Llama 2의 n-gram 오염 검사와 같은 계열):
-- 텍스트를 NFKC 정규화 + 소문자로 바꾸고 문자·숫자(한글·한자·라틴·그리스 등)만 남겨
-  단어(어절)로 자른다
-- 문항마다 단어 8-gram을 색인에 넣는다. 5~7단어짜리 짧은 문항은 문항 전체를 한 덩어리로
-  넣어 '통째로 그대로 있을 때'만 걸리게 한다 (5단어 미만은 '검사 불가')
-- 정보가 없는 키는 버린다: 두 글자 이상이고 숫자만이 아닌 단어가 4개 미만인 키
-  ("1 2 3 4 5 6 7 의", "f x f y f x y f" 같은 수식 조각이 우연히 겹치는 것을 막는다)
+방법 (GPT-3·Llama 2의 n-gram 오염 검사와 같은 계열, 단위만 띄어쓰기를 뺀 글자):
+- 텍스트를 NFKC 정규화 + 소문자로 바꾸고 문자·숫자(한글·한자·라틴·그리스 등)만 남겨 단어(어절)로
+  자른 뒤, 띄어쓰기 없이 이어 붙인 글자열에서 비교한다
+- 문항마다 이 글자열의 24글자 조각(모든 위치)을 색인에 넣는다. 10~23글자짜리 짧은 문항은 문항 전체를
+  한 덩어리로 넣어, 학습 데이터에서 어절 경계로 시작하고 끝나는 자리에 통째로 있을 때만 걸리게 한다
+  (10글자 미만은 '검사 불가')
+- 예전엔 단어 8-gram이었다. 한국어는 띄어쓰기가 사람마다 달라 한 곳만 달라도 그 자리를 지나는 키
+  8개가 모두 어긋났다 — KMMLU 1,500문항 표본에서 질문의 띄어쓰기 한 곳을 붙이면 그대로 베낀 문항의
+  탐지가 95%에서 25%로 떨어졌다. 그리고 5단어 미만인 문항(BoolQ 질문의 28%)은 검사하지 못했다
+- 정보가 없는 키는 버린다: 숫자가 아닌 글자가 절반(짧은 문항은 8글자) 미만인 키
+  ("1234567의", 수식 조각이 우연히 겹치는 것을 막는다)
 - 문항이 여러 필드로 이뤄지면 필드마다 따로 키를 만든다 — 필드 이음새를 가로지르는 키는
   실제 데이터에 나올 수 없는 문자열이라 겹침 비율만 깎는다
 - 문항이 여러 표기로 나올 수 있으면(COPA: "전제 그래서 결과", "결과 그래서 전제" …) 표기마다
@@ -30,8 +34,9 @@ SFT(KoAlpaca · KULLM v2), annealing 교과서(maywell/korean_textbooks 17개 �
 'unverifiable'로 따로 센다. 보기는 단어 경계에서 맞추되, 한글로 끝나면 조사·어미가 붙어도
 된다("담자균류입니다"). 워커가 문서를 읽는 김에 확인하므로 따로 다시 읽지 않는다.
 
-8-gram을 쓰는 이유: "다음 중 옳지 않은 것은?" 같은 시험 상투구는 4~5어절이라 걸리지
-않고, 문항 고유의 문장이 그대로 들어 있을 때만 걸린다.
+24글자(대략 8어절)를 쓰는 이유: "다음 중 옳지 않은 것은?" 같은 시험 상투구는 10여 글자라 걸리지
+않고, 문항 고유의 문장이 그대로 들어 있을 때만 걸린다. 출현 구간 · 정답 보기를 찾는 범위(WINDOW)는
+예전처럼 단어 단위다.
 
 BoolQ 지문은 위키백과 문단이라 따로 'boolq_passage'로 잰다. 지문이 학습 데이터에 있는 것은
 '지문 노출'이지 문항(질문·정답) 노출이 아니므로 오염 id 목록에는 넣지 않는다.
@@ -61,12 +66,13 @@ import time
 import unicodedata
 from multiprocessing import get_context
 
-N = 8
-MIN_WORDS = 5
-MIN_CONTENT = 4  # 키 하나에 필요한 '내용 단어'(두 글자 이상, 숫자만이 아님) 수
+CHARS = 24  # 키 길이 (띄어쓰기를 뺀 글자)
+MIN_CHARS = 10  # 이보다 짧은 필드는 검사하지 않는다 (10~23글자는 필드 전체가 키 하나)
+MIN_SHORT_CONTENT = 8  # 짧은 필드 키에 필요한 숫자 아닌 글자 수 (긴 키는 CHARS의 절반)
 WINDOW = 200  # 겹친 줄기 뒤에서 정답 보기를 찾는 범위 (단어)
-RUN_GAP = N  # 키 위치가 이만큼(단어) 안에서 이어지면 같은 출현으로 묶는다
-MAX_HITS = 2000  # 문서 하나에서 문항 하나당 기록하는 키 위치 상한 (기출 모음 페이지 대비)
+RUN_GAP = 8  # 키 위치가 이만큼(단어) 안에서 이어지면 같은 출현으로 묶는다
+MAX_HITS = 6000  # 문서 하나에서 문항 하나당 기록하는 키 위치 상한 (기출 모음 페이지 대비)
+VERSION = "chars-v2"  # 키 방식 — 다른 방식으로 저장한 대조 결과(--save-found)와 섞이지 않게 지문에 넣는다
 # 보기 뒤에 붙어도 되는 조사·어미의 첫 글자 ("담자균류입니다", "청문을")
 _JOSA = set("이가은는을를의에와과로으도만라란께까보처나랑요다임인입일며고")
 _WORD = re.compile(r"[^\W_]+")  # 모든 문자 체계의 문자·숫자 (밑줄 제외)
@@ -78,24 +84,21 @@ def words(text: str) -> list[str]:
     return _WORD.findall(unicodedata.normalize("NFKC", str(text)).lower())
 
 
-def ngrams(ws: list[str], n: int = N) -> list[str]:
-    return [" ".join(ws[i:i + n]) for i in range(len(ws) - n + 1)]
-
-
-def _content(w: str) -> bool:
-    return len(w) >= 2 and not w.isdigit()
+def _nondigit(s: str) -> int:
+    return sum(not c.isdigit() for c in s)
 
 
 def item_keys(ws: list[str]) -> list[str]:
-    """한 필드의 검사 단위: 8단어 이상이면 8-gram, 5~7단어면 필드 전체 하나, 더 짧으면 없음.
-    내용 단어가 MIN_CONTENT개 미만인 키는 버린다. 순서를 지키며 중복을 없앤다."""
-    if len(ws) >= N:
-        grams = [ws[i:i + N] for i in range(len(ws) - N + 1)]
-    elif len(ws) >= MIN_WORDS:
-        grams = [ws]
-    else:
-        return []
-    return list(dict.fromkeys(" ".join(g) for g in grams if sum(map(_content, g)) >= MIN_CONTENT))
+    """한 필드의 검사 단위 (띄어쓰기를 뺀 글자열): CHARS글자 이상이면 모든 위치의 CHARS글자 조각,
+    MIN_CHARS~CHARS-1글자면 필드 전체 하나, 더 짧으면 없음. 숫자 아닌 글자가 모자란 키는 버린다.
+    순서를 지키며 중복을 없앤다."""
+    s = "".join(ws)
+    if len(s) >= CHARS:
+        grams = (s[i:i + CHARS] for i in range(len(s) - CHARS + 1))
+        return list(dict.fromkeys(g for g in grams if _nondigit(g) >= CHARS // 2))
+    if len(s) >= MIN_CHARS and _nondigit(s) >= MIN_SHORT_CONTENT:
+        return [s]
+    return []
 
 
 def form_keys(form) -> list[str]:
@@ -293,7 +296,8 @@ def build_index(eval_items):
 
     문항별 정보: (평가 세트, id) → (표시 텍스트, 표기별 키 목록, 선다형 번호 또는 None).
     BoolQ 질문과 지문은 같은 id를 쓰므로 평가 세트까지 묶어 구분한다.
-    색인: {"keys": 길이별 키 집합, "key_items": 키 → 그 키를 가진 선다형 문항 번호들,
+    색인: {"keys": 길이(글자)별 키 집합 — CHARS는 조각 키, 그보다 짧으면 필드 전체 키,
+           "key_items": 키 → 그 키를 가진 선다형 문항 번호들,
            "choices": 선다형 번호 → (정답, 다른 보기들, 키 수)}
     """
     per_item, keys, key_items, choices = {}, {}, {}, []
@@ -311,14 +315,14 @@ def build_index(eval_items):
                 key_items.setdefault(g, []).append(cidx)
         per_item[(bench, item_id)] = (text, fk, cidx, must)
         for g in (g for ks in fk for g in ks):
-            keys.setdefault(g.count(" ") + 1, set()).add(g)
+            keys.setdefault(len(g), set()).add(g)
     return per_item, {"keys": keys, "key_items": {g: tuple(v) for g, v in key_items.items()},
                       "choices": choices}
 
 
 def index_digest(index, threshold) -> str:
     """색인 지문 — 저장해 둔 대조 결과(--save-found)가 같은 색인·설정으로 만든 것인지 확인한다."""
-    h = hashlib.sha256(f"{N} {WINDOW} {RUN_GAP} {MAX_HITS} {threshold}\n".encode())
+    h = hashlib.sha256(f"{VERSION} {CHARS} {MIN_CHARS} {WINDOW} {RUN_GAP} {MAX_HITS} {threshold}\n".encode())
     for g in sorted(g for ks in index["keys"].values() for g in ks):
         h.update(g.encode() + b"\n")
     h.update(json.dumps(index["choices"], ensure_ascii=False).encode())
@@ -327,7 +331,7 @@ def index_digest(index, threshold) -> str:
 
 # ---------------- 대조 ----------------
 
-_IDX = None  # 워커 안의 색인 (길이별 키 집합, key_items, choices, 기준). Pool initializer로 받는다
+_IDX = None  # 워커 안의 색인 (조각 키 집합, 짧은 키 집합, 짧은 키 머리 → 길이들, key_items, choices, 기준)
 
 
 def _init(idx):
@@ -335,6 +339,50 @@ def _init(idx):
     리눅스 기본)에서도 워커가 빈 색인으로 돌지 않는다. fork면 인자를 복사 없이 물려받는다."""
     global _IDX
     _IDX = idx
+
+
+def scan_index(index, threshold):
+    """색인 → 워커가 쓰는 형태. 짧은 키는 머리 MIN_CHARS글자로 먼저 거른다 (길이마다 훑지 않게)."""
+    keys = index["keys"]
+    short, heads = set(), {}
+    for n, ks in keys.items():
+        if n != CHARS:
+            short |= ks
+            for g in ks:
+                heads.setdefault(g[:MIN_CHARS], set()).add(n)
+    return (frozenset(keys.get(CHARS, ())), frozenset(short), {h: tuple(sorted(v)) for h, v in heads.items()},
+            index["key_items"], index["choices"], threshold)
+
+
+def doc_hits(ws, long_keys, short_keys, heads):
+    """문서(단어 목록)에서 색인 키가 나온 자리 → [(키, 시작 단어, 끝 단어(다음 단어 번호))].
+
+    조각 키는 띄어쓰기를 뺀 글자열의 모든 위치에서 찾는다 — 띄어쓰기가 달라도 같은 자리다. 필드 전체
+    키(짧은 문항)는 어절 경계에서 시작하고 끝나는 자리만 본다 ("비가많이와서땅이젖었다"가
+    "…젖었다가"의 일부로 걸리지 않게)."""
+    d = "".join(ws)
+    word_of = []
+    starts = []
+    for j, w in enumerate(ws):
+        starts.append(len(word_of))
+        word_of += [j] * len(w)
+    out = []
+    if long_keys:
+        for q in range(len(d) - CHARS + 1):
+            g = d[q:q + CHARS]
+            if g in long_keys:
+                out.append((g, word_of[q], word_of[q + CHARS - 1] + 1))
+    if heads:
+        start_set = set(starts)
+        for j, q in enumerate(starts):
+            lens = heads.get(d[q:q + MIN_CHARS])
+            if not lens:
+                continue
+            for n in lens:
+                e = q + n
+                if e <= len(d) and (e == len(d) or e in start_set) and d[q:e] in short_keys:
+                    out.append((d[q:e], j, word_of[e - 1] + 1))
+    return out
 
 
 def _better(a, b):
@@ -360,21 +408,18 @@ def _scan(batch):
     found: 키 → 처음 본 (출처, 행). verified: 선다형 번호 → 가장 나은 확인 결과. 확인은
     출현(이어 걸린 구간)마다 한다 — 그 출현 하나의 겹침이 기준 이상일 때만, 구간 바로 뒤
     WINDOW 단어 안에 정답·다른 보기가 있는지 본다."""
-    keys_by_n, key_items, choices, threshold = _IDX
+    long_keys, short_keys, heads, key_items, choices, threshold = _IDX
     found, verified = {}, {}
     for src, i, text in batch:
         ws = words(text)
         hits = {}
-        for n, keys in keys_by_n.items():
-            for j in range(len(ws) - n + 1):
-                g = " ".join(ws[j:j + n])
-                if g in keys:
-                    if g not in found:
-                        found[g] = (src, i)
-                    for cidx in key_items.get(g, ()):
-                        h = hits.setdefault(cidx, [])
-                        if len(h) < MAX_HITS:
-                            h.append((j, j + n, g))
+        for g, j, e in doc_hits(ws, long_keys, short_keys, heads):
+            if g not in found:
+                found[g] = (src, i)
+            for cidx in key_items.get(g, ()):
+                h = hits.setdefault(cidx, [])
+                if len(h) < MAX_HITS:
+                    h.append((j, e, g))
         for cidx, h in hits.items():
             ans, others, nkeys = choices[cidx]
             for ks, end in runs(h):
@@ -401,8 +446,7 @@ def _batches(it, size=256):
 def scan(train_iter, index, workers=4, threshold=0.5, progress_every=200_000, start_method=None):
     """학습 데이터를 훑는다 → (found, verified, 출처별 행 수). threshold는 report와 같은 값을 쓴다.
     start_method: None이면 플랫폼 기본 (fork · spawn · forkserver 모두 같은 결과)."""
-    idx = ({n: frozenset(k) for n, k in sorted(index["keys"].items(), reverse=True)},
-           index["key_items"], index["choices"], threshold)
+    idx = scan_index(index, threshold)
     found, verified, rows, counts, t0 = {}, {}, 0, {}, time.time()
 
     def counted():
@@ -468,7 +512,7 @@ def report(per_item, index, found, verified, threshold=0.5, examples=5, limit=50
             continue
         r["flagged"] += 1
         # 정답에만 있는 단어가 겹친 키에 하나도 없으면 오답 쪽 글이다 (COPA)
-        ok = not must or any(must & set(g.split()) for g in hits)
+        ok = not must or any(w in g for g in hits for w in must)
         if cidx is not None:
             ans, others, _ = index["choices"][cidx]
             if not ans and len(others) < 2:
@@ -566,7 +610,8 @@ def main():
             print(f"    - {ex['id']} 겹침 {ex['overlap']:.0%} ← {ex['evidence']}: {ex['text'][:70]}")
         if r["sources"]:
             print(f"    근거 출처: {r['sources']}")
-    summary = {"n": N, "window": WINDOW, "run_gap": RUN_GAP, "threshold": args.threshold, "index": digest,
+    summary = {"method": VERSION, "chars": CHARS, "min_chars": MIN_CHARS, "window": WINDOW, "run_gap": RUN_GAP,
+               "threshold": args.threshold, "index": digest,
                "train_rows": counts, "evals": res, "contaminated_total": len(ids),
                "seconds": round(time.time() - t0)}
     if args.out:

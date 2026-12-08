@@ -127,6 +127,11 @@ python serve.py --ckpt checkpoints/sft_1b/latest.pt
   transformers는 50, Ollama · llama-server는 40으로 후보를 잘랐고, Ollama는 반복 벌점 1.1까지 걸었습니다.
 - 생성은 `<|im_end|>`와 `<|eos|>` 둘 다에서 멈춥니다(HF generation_config, GGUF의 eot·eom, Ollama
   Modelfile의 stop).
+- **Ollama의 토큰화는 llama.cpp와 같습니다.** Ollama 소스(2026-12 main)를 확인한 결과, qwen3 아키텍처 GGUF는
+  Ollama에 내장된 llama.cpp 서버로 돌고 GGUF를 고쳐 쓰는 변환(compatmigrate) 대상도 아닙니다. 그래서 CI가
+  llama.cpp로 대조하는 토큰화(360개 문자열)와 `tokenizer.ggml.pre = llama-bpe`, `add_bos_token = false`가 그대로
+  적용됩니다. 모델을 Go로 다시 구현한 엔진을 쓰던 예전 Ollama 버전은 확인하지 않았습니다 — 숫자 · 한글이 섞인
+  문장으로 `ollama run`의 출력이 이상하면 Ollama를 최신으로 올리세요.
 - **계산기 주석으로 학습한 모델**(README "다음 단계")은 `<<47*38=`까지 쓰고 결과를 런타임에 맡깁니다. 이 저장소의
   대화 CLI · 서버는 `--calc`로 결과를 넣지만, transformers · llama.cpp · Ollama는 그런 단계가 없어 모델이 직접 쓴
   (틀릴 수 있는) 결과와 주석이 그대로 나옵니다. 그런 모델은 이 저장소의 서버(`serve.py --calc`)로 서비스하거나,
