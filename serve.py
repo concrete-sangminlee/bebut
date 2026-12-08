@@ -261,6 +261,11 @@ class Engine:
                     n += 1
                 if tid in stop_ids:
                     finish = "stop"
+                    if hider is not None:  # 주석이 아니었던 '<<…' · 끝의 '<'를 들고 있었다면 내보낸다
+                        buf += hider.flush()
+                        hit = min((buf.find(s) for s in p["stop"] if s in buf), default=-1)
+                        if hit >= 0:
+                            buf = buf[:hit]
                     break
                 if piece is None:
                     piece = dec.push(tid)
