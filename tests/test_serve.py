@@ -49,7 +49,9 @@ CHAT = {"messages": [{"role": "user", "content": "안녕하세요"}], "temperatu
 
 
 def test_health_models_and_ui(server):
-    assert json.loads(request(server, "GET", "/health")[2])["status"] == "ok"
+    health = json.loads(request(server, "GET", "/health")[2])
+    assert health["status"] == "ok" and health["max_batch"] == 4 and health["prefill_chunk"] == 512
+    assert health["in_flight"] == 0  # 요청이 끝난 뒤에는 스케줄러가 비어 있다
     models = json.loads(request(server, "GET", "/v1/models")[2])
     assert models["data"][0]["id"] == "tiny" and models["data"][0]["context_length"] == 256
     status, ctype, body = request(server, "GET", "/")

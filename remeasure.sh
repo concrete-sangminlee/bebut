@@ -5,6 +5,7 @@
 #   2. SFT 평가       베이스 · 에폭0 · 최종 (대화 문항 + KOBEST)                      → logs/sft_eval_v2.json
 #   3. 원문 기준 BPB  공개 모델 기준값(logs/text_bpb.json)과 같은 글 · 한 표로         → logs/text_bpb_bebut.json
 #   4. 양자화 품질    F16 · Q8_0 · Q4_0이 perplexity를 얼마나 바꾸나 (llama-cpp-python 필요) → logs/quant_quality_bebut.json
+#   5. 서빙 속도      동시 요청 처리량 · 긴 프롬프트가 만드는 공백 (체크포인트 불필요, 1.2B 크기) → logs/serve_bench.json
 #   끝으로 annealing 직전/최종, 베이스/SFT를 같은 문항끼리 짝 비교(McNemar)해 차이가 표본 오차보다 큰지 출력한다.
 #
 # 결과 파일이 이미 있는 단계는 건너뛴다 — 중간에 끊겨도 다시 부르면 이어서 한다. 한 단계가
@@ -14,7 +15,7 @@
 #       DEVICE=cpu ./remeasure.sh       # 학습이 GPU를 쓰는 중이면 (훨씬 느리다 — 1번에 LIMIT=500 권장)
 #       DRY_RUN=1 ./remeasure.sh        # 돌릴 명령만 출력
 # 환경변수: PY(파이썬), DEVICE(auto), OUT(logs), LIMIT(과제별 문항 수 제한 — 기본은 전체),
-#          PRE · BASE · SFT_E0 · SFT(체크포인트 경로)
+#          PRE · BASE · SFT_E0 · SFT(체크포인트 경로), SERVE_CONFIG(5단계 모델 크기, 기본 base_1b)
 set -u
 cd "$(dirname "$0")"   # 저장소 위치에 의존하지 않는다
 
@@ -100,6 +101,10 @@ else
   echo "[건너뜀] 4. 양자화 품질 — llama-cpp-python이 없다 (설치 방법: requirements-dev.txt)"
   SKIPPED+=("4. 양자화 품질")
 fi
+
+# 체크포인트가 필요 없다 (무작위 가중치로 속도만 잰다) — 다른 단계가 GPU를 다 쓴 뒤라 마지막에
+step "5. 서빙 속도" "$OUT/serve_bench.json" -- \
+  "$PY" bench_serve.py --config "${SERVE_CONFIG:-base_1b}" --device "$DEVICE" --out "$OUT/serve_bench.json"
 
 # 차이가 표본 오차보다 큰가 — 같은 문항끼리 짝 비교
 compare() {  # compare <결과 파일> <기준 라벨> <비교 라벨>

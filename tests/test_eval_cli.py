@@ -184,7 +184,7 @@ def test_remeasure_script_end_to_end(ws, tmp_path):
     한다 — 어긋나면 마지막의 짝 비교(compare_evals.py)가 라벨을 못 찾아 실패한다."""
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ws / "stub"), ROOT]), "PY": sys.executable,
            "OUT": str(tmp_path), "PRE": str(ws / "a.pt"), "BASE": str(ws / "b.pt"), "SFT_E0": str(ws / "a.pt"),
-           "SFT": str(ws / "b.pt"), "DEVICE": "cpu", "LIMIT": "4"}
+           "SFT": str(ws / "b.pt"), "DEVICE": "cpu", "LIMIT": "4", "SERVE_CONFIG": "ci_eval"}
     env.pop("DRY_RUN", None)
 
     def remeasure(**extra):
@@ -195,7 +195,7 @@ def test_remeasure_script_end_to_end(ws, tmp_path):
 
     dry = remeasure(DRY_RUN="1")
     assert all(x in dry for x in ("final_eval.py", "sft_eval.py", "evals.text_bpb", "evals.quant_quality",
-                                  "compare_evals.py", "--limit 4"))
+                                  "bench_serve.py", "compare_evals.py", "--limit 4"))
     assert not os.listdir(tmp_path)  # 명령만 보여주고 아무것도 돌리지 않았다
 
     out = remeasure()
@@ -210,6 +210,8 @@ def test_remeasure_script_end_to_end(ws, tmp_path):
     assert ("합치지 않음" in out) == os.path.exists(os.path.join(ROOT, "logs", "text_bpb.json"))
     assert "A = annealing 직전  →  B = 최종" in out and "A = 베이스  →  B = SFT 최종" in out
     assert out.count("짝 비교 n=") >= 8  # 두 비교 모두 문항별 기록으로 짝을 지었다
+    serve = json.load(open(tmp_path / "serve_bench.json", encoding="utf-8"))
+    assert [r["concurrency"] for r in serve["throughput"]] == [1, 2, 4, 8] and len(serve["stall"]) == 4
     try:
         import llama_cpp  # noqa: F401
         assert set(json.load(open(tmp_path / "quant_quality_bebut.json", encoding="utf-8"))["results"]) == {
@@ -218,7 +220,7 @@ def test_remeasure_script_end_to_end(ws, tmp_path):
         assert "llama-cpp-python이 없다" in out and "건너뛴 단계" in out
 
     again = remeasure()  # 결과가 있으면 다시 재지 않는다
-    assert again.count("[건너뜀]") >= 3 and "=====" not in again
+    assert again.count("[건너뜀]") >= 4 and "=====" not in again
 
     missing = remeasure(OUT=str(tmp_path / "none"), BASE=str(ws / "no.pt"), SFT=str(ws / "no2.pt"))
     assert "체크포인트가 없어 건너뛴다" in missing and "건너뛴 단계" in missing

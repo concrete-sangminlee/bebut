@@ -250,3 +250,42 @@ def test_cancel_during_prefill_keeps_cache_consistent(tiny_tok, monkeypatch):
     monkeypatch.setattr(model, "_step", real)
     got = eng.complete(ids, p)
     assert got[3] == c.reused == 24 and got[:3] == Engine(model, tiny_tok, "x").complete(ids, p)[:3]
+
+
+def test_sampling_error_fails_only_that_request(tiny_tok, monkeypatch):
+    """한 요청의 뽑기에서 난 예외는 그 요청만 실패시킨다. 예전엔 같은 배치의 다른 요청까지 실패하고 캐시가 비워졌다."""
+    import serve
+
+    model = make_model(vocab_size=1024, max_seq_len=256)
+    eng = Engine(model, tiny_tok, "t")
+    _slow(model, monkeypatch)
+    real = serve.sample_next
+
+    def sample(logits, temperature, *a, **k):
+        if temperature == 0.5 and eng.max_batch_seen >= 2:  # 배치로 디코드하기 시작한 뒤 이 요청만
+            raise RuntimeError("probability tensor contains inf")
+        return real(logits, temperature, *a, **k)
+
+    monkeypatch.setattr(serve, "sample_next", sample)
+    jobs = [([{"role": "user", "content": "멀쩡한 질문"}], eng.sampling({"temperature": 0, "max_tokens": 20})),
+            ([{"role": "user", "content": "터지는 질문"}], eng.sampling({"temperature": 0.5, "max_tokens": 20}))]
+    err = []
+    out = [None]
+
+    def good():
+        out[0] = eng.complete(eng.chat_prompt({"messages": jobs[0][0]}, 20), jobs[0][1])
+
+    def bad():
+        try:
+            eng.complete(eng.chat_prompt({"messages": jobs[1][0]}, 20), jobs[1][1])
+        except RuntimeError as e:
+            err.append(e)
+
+    th = [threading.Thread(target=good), threading.Thread(target=bad)]
+    for t in th:
+        t.start()
+    for t in th:
+        t.join(60)
+    assert err and eng.max_batch_seen >= 2
+    ref = Engine(model, tiny_tok, "ref")
+    assert out[0][:3] == ref.complete(ref.chat_prompt({"messages": jobs[0][0]}, 20), jobs[0][1])[:3]
