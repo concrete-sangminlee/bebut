@@ -4,8 +4,8 @@ OpenAI 형식을 따르는 이유: openai 파이썬/JS SDK, LangChain, Open WebU
 base_url만 바꾸면 그대로 붙는다. 프레임워크(FastAPI 등) 없이 http.server로 만든 건
 이 저장소의 원칙(무거운 의존성 없음) 때문이다. 동시 요청은 스케줄러 스레드가 한 배치로 생성한다
 (continuous batching — 요청마다 프리필한 뒤 진행 중인 요청 전부를 한 forward로 한 토큰씩 디코드하고, 끝난 요청은
-빠지고 새 요청은 다음 step에 들어온다. 긴 프롬프트는 --prefill-chunk 토큰씩 나눠 디코드 step 사이에 넣는다). 예전엔 락으로 줄을 세워, 긴 답 하나가 끝날 때까지 다른 요청은 첫 토큰도
-받지 못했다.
+빠지고 새 요청은 다음 step에 들어온다. 긴 프롬프트는 --prefill-chunk 토큰씩 나눠 디코드 step 사이에 넣는다).
+예전엔 락으로 줄을 세워, 긴 답 하나가 끝날 때까지 다른 요청은 첫 토큰도 받지 못했다.
 
 엔드포인트:
   GET  /                     웹 채팅 UI (web/chat.html)
