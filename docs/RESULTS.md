@@ -299,6 +299,8 @@ annealing 직전/최종 · 베이스/SFT를 같은 문항끼리 짝 비교해 �
 | 계산기 도구로 큰 수도 맞히나? | `make_math_sft --calc --big-ratio 0.3`으로 SFT → `sft_eval.py --calc --questions evals/math_big_heldout_ko.json` (README "다음 단계") | 같은 모델의 `--calc` 없는 점수, 자릿수 풀이 모델 |
 | DPO가 대화 품질을 올리나? | `dpo.py` → `sft_eval.py` (멈춤·반복·정답률) + KOBEST | SFT 최종 |
 | 반복 억제가 반복 루프를 줄이나? | `sft_eval.py --repetition-penalty 1.1` | 같은 모델, 1.0 |
+| ① 서빙이 GPU에서 얼마나 빠른가? | `bench_serve.py --config base_1b` (remeasure.sh 5단계) — 동시 1·2·4·8개 합계 처리량, 긴 프롬프트가 만드는 공백 | CPU 126M 실측 ([OPERATIONS](OPERATIONS.md#모델-서빙)) |
+| 새 오염 검사 방식(띄어쓰기를 뺀 글자 조각)으로 오염이 얼마나 늘어나나? | §8의 `python -m evals.contamination` 재실행 (원본 데이터 106GB를 다시 내려받는다, 4코어 약 3~4시간) | §8의 표(예전 방식 — 하한) |
 | ① 학습 중 본 기출 문항을 기억하나? | `final_eval.py --exclude-ids evals/contaminated_ids.json`의 `excluded_acc` (오염 KMMLU 678문항만의 점수, §8) | 같은 모델의 나머지 문항 점수 |
 
 산술 평가셋은 학습 데이터와 (연산, 피연산자) 조합이 겹치지 않으므로, 점수가 오르면 문제를
