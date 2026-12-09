@@ -157,3 +157,96 @@ def test_failing_request_does_not_stall_others(tiny_tok, monkeypatch):
         eng.complete(bad, p)
     assert eng.complete(good, p)[2] >= 1
     assert eng.in_flight == 0 and sorted(eng._free) == list(range(len(eng.caches)))
+
+
+def _long_prompt(eng, n_words):
+    text = " ".join(f"단어{i}" for i in range(n_words))
+    return eng.chat_prompt({"messages": [{"role": "user", "content": text}]}, 8)
+
+
+def test_chunked_prefill_matches_one_shot(tiny_tok):
+    """프롬프트를 나눠 넣어도(prefill_chunk) 한 번에 넣은 것과 같은 답 — 마지막 위치의 logits가 같다."""
+    model = make_model(vocab_size=1024, max_seq_len=512)
+    whole = Engine(model, tiny_tok, "whole", prefill_chunk=0)
+    chunked = Engine(model, tiny_tok, "chunked", prefill_chunk=7)
+    ids = _long_prompt(whole, 40)
+    assert len(ids) > 30
+    for p in ({"temperature": 0, "max_tokens": 12}, {"temperature": 0, "max_tokens": 12, "repetition_penalty": 1.2}):
+        p = whole.sampling(p)
+        assert chunked.complete(ids, p)[:3] == whole.complete(ids, p)[:3]
+    assert chunked.prefill_chunks_max == 7 and whole.prefill_chunks_max == len(ids)
+    with torch.no_grad():  # 모델 수준에서도: 청크로 이어 넣은 캐시 = 한 번에 넣은 캐시
+        a, b = model.new_cache(), model.new_cache()
+        want = model._step(torch.tensor([ids]), a)
+        for s in range(0, len(ids), 7):
+            got = model._step(torch.tensor([ids[s:s + 7]]), b)
+        torch.testing.assert_close(got, want, atol=1e-5, rtol=1e-5)
+
+
+def test_long_prompt_does_not_stall_running_streams(tiny_tok, monkeypatch):
+    """긴 프롬프트가 들어와도 생성 중인 요청은 청크 사이사이 계속 토큰을 받는다. 예전엔 프롬프트 전체를
+    다 넣을 때까지 모든 스트림이 멈췄다."""
+    model = make_model(vocab_size=1024, max_seq_len=1024)
+    eng = Engine(model, tiny_tok, "t", prefill_chunk=32)
+    log = []
+    real_step, real_decode = model._step, model.decode_batch
+    in_decode = [False]
+
+    def step(idx, cache, explicit=False):
+        if not in_decode[0]:  # 행이 하나면 decode_batch가 _step을 부른다 — 그건 디코드로 센다
+            log.append(("prefill", idx.shape[1]))
+        return real_step(idx, cache, explicit)
+
+    def decode(toks, caches):
+        log.append(("decode", len(toks)))
+        time.sleep(0.005)
+        in_decode[0] = True
+        try:
+            return real_decode(toks, caches)
+        finally:
+            in_decode[0] = False
+
+    monkeypatch.setattr(model, "_step", step)
+    monkeypatch.setattr(model, "decode_batch", decode)
+    stop_ids, eng.stop_ids = eng.stop_ids, []  # 먼저 온 요청은 끝까지 생성한다
+    p = eng.sampling({"temperature": 0, "max_tokens": 120})
+    t = threading.Thread(target=eng.complete, args=(eng.chat_prompt({"messages": [{"role": "user",
+                                                                                    "content": "안녕"}]}, 120), p))
+    t.start()
+    while not any(k == "decode" for k, _ in log):
+        time.sleep(0.002)
+    eng.stop_ids = stop_ids
+    ids = _long_prompt(eng, 60)
+    assert 200 < len(ids) < 900
+    mark = len(log)
+    eng.complete(ids, eng.sampling({"temperature": 0, "max_tokens": 2}))
+    t.join(60)
+    pre = [(i, n) for i, (k, n) in enumerate(log[mark:]) if k == "prefill"]
+    assert sum(n for _, n in pre) == len(ids) and max(n for _, n in pre) <= 32
+    # 연속한 두 프리필 청크 사이엔 디코드 step이 있었다 (먼저 온 요청이 끊기지 않았다)
+    assert all(j - i >= 2 for (i, _), (j, _) in zip(pre, pre[1:])), log[mark:]
+
+
+def test_cancel_during_prefill_keeps_cache_consistent(tiny_tok, monkeypatch):
+    """청크 프리필 중에 취소된 요청: 캐시에는 넣은 데까지만 남고(tokens == pos), 같은 프롬프트의 다음 요청은
+    그 접두부를 재사용해 처음부터 한 것과 같은 답을 낸다."""
+    model = make_model(vocab_size=1024, max_seq_len=512)
+    eng = Engine(model, tiny_tok, "t", cache_slots=1, prefill_chunk=8)
+    ids = _long_prompt(eng, 40)
+    real = model._step
+    chunks = [0]
+
+    def step(idx, cache, explicit=False):
+        chunks[0] += 1
+        if chunks[0] == 3:  # 세 번째 청크 도중 취소 (stream 쪽이 세우는 것과 같은 깃발)
+            eng._active[0].cancelled = True
+        return real(idx, cache, explicit)
+
+    p = eng.sampling({"temperature": 0, "max_tokens": 6})
+    monkeypatch.setattr(model, "_step", step)
+    assert eng.complete(ids, p)[2] == 0  # 토큰 하나 못 받고 끝났다
+    c = eng.caches[0]
+    assert eng.in_flight == 0 and c.pos == 24 and c.tokens == ids[:24]
+    monkeypatch.setattr(model, "_step", real)
+    got = eng.complete(ids, p)
+    assert got[3] == c.reused == 24 and got[:3] == Engine(model, tiny_tok, "x").complete(ids, p)[:3]
