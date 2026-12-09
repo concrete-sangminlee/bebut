@@ -120,6 +120,10 @@ cd gguf && ollama create bebut -f Modelfile && ollama run bebut
 API 서버는 `/v1/chat/completions`(SSE 스트리밍 포함)·`/v1/completions`·`/v1/models`를
 제공해서 openai SDK, LangChain, Open WebUI 등이 `base_url`만 바꿔 붙습니다. 표준 라이브러리만
 씁니다. 생성 옵션은 temperature · top-p · top-k · min-p · repetition penalty · stop 문자열 · seed.
+동시 요청은 한 배치로 생성합니다(continuous batching) — 진행 중인 요청 전부를 한 forward로 한 토큰씩
+디코드하고, 끝난 요청은 바로 빠지고 새 요청은 다음 step에 들어옵니다. 긴 프롬프트는 512토큰씩 나눠
+디코드 사이에 넣어(chunked prefill) 다른 스트림이 오래 멈추지 않습니다. CPU 4코어 실측에서 동시 8개의
+합계 처리량이 1개일 때의 3배였습니다([OPERATIONS](docs/OPERATIONS.md#모델-서빙), `bench_serve.py`).
 
 ```python
 from openai import OpenAI
@@ -296,7 +300,8 @@ sft_eval.py              SFT 평가 (자체 문항 + KOBEST)
 compare_evals.py         평가 결과 두 개를 같은 문항끼리 짝 비교 (McNemar · 차이의 95% 구간)
 bench.py                 처리량·VRAM 벤치마크
 bench_infer.py           추론 속도 측정 (PyTorch fp32/bf16 · 프리픽스 캐시 · GGUF 타입별)
-remeasure.sh             서버에서 한 번에: 미측정 수치(평가 재실행 · 원문 BPB · 양자화 품질) + 짝 비교
+bench_serve.py           서버 동시 요청 처리량 · 긴 프롬프트가 만드는 공백 (CPU·GPU)
+remeasure.sh             서버에서 한 번에: 미측정 수치(평가 재실행 · 원문 BPB · 양자화 품질 · 서빙 속도) + 짝 비교
 test_model.py            모델 검증 6종
 tests/                   pytest — 추론, 채점 회귀, 데이터로더, 학습·SFT·DPO e2e, 서버, CLI, HF·GGUF 내보내기
 

@@ -478,7 +478,8 @@ class Engine:
         self.max_batch_seen = max(self.max_batch_seen, len(jobs))
         for i, job in enumerate(jobs):
             job.cache.tokens.append(job.next_tok)
-            self._sample(job, logits[i:i + 1])
+            # 뽑기의 예외는 그 행만 — forward는 이미 끝나 다른 행의 캐시는 멀쩡하다 (예전엔 배치 전체가 실패했다)
+            self._guard([job], lambda js, row=logits[i:i + 1]: self._sample(js[0], row))
 
     def _sample(self, job, logits):
         """logits (1, V) → 다음 토큰을 뽑아 내보내고, 다음에 할 일(디코드 · 다시 프리필 · 끝)을 정한다."""
@@ -688,7 +689,10 @@ def make_handler(engine: Engine, verbose=False, api_key=None, cors_origin=None):
                 self.end_headers()
                 self.wfile.write(body)
             elif path == "/health":
-                self._json(200, {"status": "ok", "model": engine.name, "calculator": engine.calculator})
+                self._json(200, {"status": "ok", "model": engine.name, "calculator": engine.calculator,
+                                 # 스케줄러: 한 배치의 최대 요청 수 · 지금 대기 중이거나 생성 중인 요청 수
+                                 "max_batch": engine.max_batch, "in_flight": engine.in_flight,
+                                 "prefill_chunk": engine.prefill_chunk})
             elif path == "/v1/models":
                 self._json(200, {"object": "list", "data": [self._model_card()]})
             elif path.startswith("/v1/models/"):  # client.models.retrieve(이름)
