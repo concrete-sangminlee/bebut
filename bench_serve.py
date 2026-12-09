@@ -142,6 +142,7 @@ def main():
         print(f"  prefill_chunk={chunk}: 흐르던 스트림 최대 공백 {worst * 1e3:.0f}ms (평소 {usual * 1e3:.0f}ms), "
               f"긴 요청 첫 토큰 {first:.2f}초", flush=True)
     if args.out:
+        os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)  # remeasure.sh의 OUT이 아직 없을 수 있다
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump(res, f, ensure_ascii=False, indent=1)
         print(f"저장: {args.out}")
