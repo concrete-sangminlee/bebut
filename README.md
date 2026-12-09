@@ -123,7 +123,7 @@ API 서버는 `/v1/chat/completions`(SSE 스트리밍 포함)·`/v1/completions`
 동시 요청은 한 배치로 생성합니다(continuous batching) — 진행 중인 요청 전부를 한 forward로 한 토큰씩
 디코드하고, 끝난 요청은 바로 빠지고 새 요청은 다음 step에 들어옵니다. 긴 프롬프트는 512토큰씩 나눠
 디코드 사이에 넣어(chunked prefill) 다른 스트림이 오래 멈추지 않습니다. CPU 4코어 실측에서 동시 8개의
-합계 처리량이 1개일 때의 3배였습니다([OPERATIONS](docs/OPERATIONS.md#모델-서빙), `bench_serve.py`).
+합계 처리량이 1개일 때의 3배였습니다(126M fp32, [OPERATIONS](docs/OPERATIONS.md#모델-서빙), `bench_serve.py`).
 
 ```python
 from openai import OpenAI
@@ -244,7 +244,7 @@ pip install -r requirements.txt
 # 0) 구현 검증 (GPU 불필요, pytest 포함 CPU 4코어로 약 5분)
 python -m tokenizer.test_bpe      # BPE 왕복·압축률
 python test_model.py              # attention 일치, 초기 loss=ln(V), 오버핏, KV 캐시, 청크 CE
-pip install pytest && python -m pytest   # 추론·채점·재개·SFT·DPO·서버 e2e 등 (약 400개, CPU 4코어 4~5분)
+pip install pytest && python -m pytest   # 추론·채점·재개·SFT·DPO·서버 e2e 등 (약 450개, CPU 4코어 4~5분)
 
 # 1) 토크나이저 (약 20분, CPU 다중코어) — 학습된 tokenizer/tokenizer.json이 저장소에 있어 이미 있으면
 #    덮어쓰지 않는다. 처음부터 다시 만들 때만 --overwrite (그러면 예전 shard·체크포인트와 짝이 깨진다)
@@ -296,11 +296,17 @@ export_hf.py             HuggingFace(Qwen3) 형식 내보내기 (+ 반대 방향
 export_gguf.py           GGUF(llama.cpp·Ollama) 내보내기 — F32 · F16 · Q8_0 · Q4_0 (+ llama.cpp로 K-양자화) + Modelfile
 eval.py                  perplexity + KOBEST (선택지 경계 정확 채점, 비조건부 정규화, 예측 쏠림 감지)
 final_eval.py            사전학습 최종 평가 (annealing 전/후 비교)
+eval_milestones.py       학습 중 스냅샷 평가 (CPU, 이미 평가한 step은 건너뜀 — watch_milestones.sh가 부른다)
 sft_eval.py              SFT 평가 (자체 문항 + KOBEST)
 compare_evals.py         평가 결과 두 개를 같은 문항끼리 짝 비교 (McNemar · 차이의 95% 구간)
 bench.py                 처리량·VRAM 벤치마크
 bench_infer.py           추론 속도 측정 (PyTorch fp32/bf16 · 프리픽스 캐시 · GGUF 타입별)
 bench_serve.py           서버 동시 요청 처리량 · 긴 프롬프트가 만드는 공백 (CPU·GPU)
+run_training.sh          사전학습 감시 — 죽으면 마지막 체크포인트에서 자동 재개 (치명적 오류는 재시도하지 않음)
+resume.sh                정전 · 재부팅 뒤 학습 감시와 스냅샷 평가를 다시 띄운다 (이미 떠 있으면 그대로)
+watch_milestones.sh      새 스냅샷이 생기면 eval_milestones.py로 평가
+gen_samples.py           학습 중인 체크포인트에서 CPU로 샘플 몇 개 (GPU를 건드리지 않는다)
+pause_at_19200.sh        기록용 — 1.2B 학습의 annealing 전환점 스냅샷을 만든 스크립트 (지금은 train.py가 자동)
 remeasure.sh             서버에서 한 번에: 미측정 수치(평가 재실행 · 원문 BPB · 양자화 품질 · 서빙 속도) + 짝 비교
 test_model.py            모델 검증 6종
 tests/                   pytest — 추론, 채점 회귀, 데이터로더, 학습·SFT·DPO e2e, 서버, CLI, HF·GGUF 내보내기
@@ -315,7 +321,7 @@ docs/                    결과 정리, 운영 가이드, 추론 가이드(실�
 logs/                    학습 곡선, 마일스톤, 평가 결과 원본
 ```
 
-체크포인트(모델당 14GB)와 데이터 shard(54GB)는 용량상 저장소에 없습니다.
+체크포인트(모델당 14GB)와 데이터 shard(54GB)는 용량상 저장소에 없습니다. 버전별 변화는 [CHANGELOG.md](CHANGELOG.md)에 있습니다.
 
 ## 하드웨어와 비용
 
