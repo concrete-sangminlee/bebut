@@ -4,8 +4,8 @@ OpenAI 형식을 따르는 이유: openai 파이썬/JS SDK, LangChain, Open WebU
 base_url만 바꾸면 그대로 붙는다. 프레임워크(FastAPI 등) 없이 http.server로 만든 건
 이 저장소의 원칙(무거운 의존성 없음) 때문이다. 동시 요청은 스케줄러 스레드가 한 배치로 생성한다
 (continuous batching — 요청마다 프리필한 뒤 진행 중인 요청 전부를 한 forward로 한 토큰씩 디코드하고, 끝난 요청은
-빠지고 새 요청은 다음 step에 들어온다). 예전엔 락으로 줄을 세워, 긴 답 하나가 끝날 때까지 다른 요청은 첫 토큰도
-받지 못했다.
+빠지고 새 요청은 다음 step에 들어온다. 긴 프롬프트는 --prefill-chunk 토큰씩 나눠 디코드 step 사이에 넣는다).
+예전엔 락으로 줄을 세워, 긴 답 하나가 끝날 때까지 다른 요청은 첫 토큰도 받지 못했다.
 
 엔드포인트:
   GET  /                     웹 채팅 UI (web/chat.html)
@@ -79,8 +79,8 @@ class _Job:
         self.cancelled = False  # stream 쪽이 세운다 (끊김 · stop 문자열)
         self.done = False
         self.fresh = self.restart = False
-        self.slot = self.cache = self.session = self.seen = self.next_tok = None
-        self.left = self.cached = 0
+        self.slot = self.cache = self.session = self.seen = self.next_tok = self.feed = None
+        self.left = self.cached = self.fed = 0
 
     def emit_all(self, items):
         for tid, piece in items:
@@ -90,8 +90,13 @@ class _Job:
 class Engine:
     """모델 + 토크나이저 + 배치 스케줄러. HTTP와 무관한 생성 로직을 담아 테스트하기 쉽게 한다."""
 
-    def __init__(self, model, tok, name="bebut", prefix_cache=True, cache_slots=4, calculator=False):
+    def __init__(self, model, tok, name="bebut", prefix_cache=True, cache_slots=4, calculator=False,
+                 prefill_chunk=512):
         self.model, self.tok, self.name = model, tok, name
+        # 한 스케줄러 바퀴에 프리필할 최대 토큰 수 (0이면 나누지 않음). 작을수록 긴 프롬프트가 들어올 때 다른
+        # 스트림이 덜 끊기고, 클수록 그 프롬프트의 첫 토큰이 빨리 나온다
+        self.prefill_chunk = max(0, int(prefill_chunk))
+        self.prefill_chunks_max = 0  # 한 번에 넣은 최대 프리필 토큰 수 (진단·테스트용)
         # 계산기 도구(calc.py): 대화 답의 '<<식='에 계산 결과를 넣고, 응답에서는 주석을 숨긴다
         self.calculator = calculator
         # 모델을 쓰는 동안 잡는 락 — 스케줄러의 한 step(프리필 또는 배치 디코드)과 prompt_logprobs가 겹치지 않게
@@ -338,7 +343,8 @@ class Engine:
 
     def _run(self):
         """요청을 받아 배치로 생성한다 (continuous batching). 한 바퀴마다:
-        1. 빈 자리만큼 대기열에서 받아 프리필하고 첫 토큰을 뽑는다 (요청마다 따로 — 프롬프트 길이가 달라서)
+        1. 빈 자리만큼 대기열에서 받아 프리필하고 첫 토큰을 뽑는다 (요청마다 따로 — 프롬프트 길이가 달라서).
+           한 바퀴에 prefill_chunk 토큰까지만 넣어, 긴 프롬프트는 여러 바퀴에 걸쳐 들어간다
         2. 진행 중인 요청 전부의 다음 토큰을 model.decode_batch 한 번으로 넣고 행마다 제 설정으로 뽑는다
         끝난·취소된 요청은 그 자리에서 빠지고, 새 요청은 다음 바퀴에 들어온다 — 긴 답이 짧은 답을 막지 않는다.
         할 일이 없으면 스레드가 끝난다 (다음 요청이 새로 띄운다)."""
@@ -372,7 +378,15 @@ class Engine:
                 active = list(self._active)
             for job in active:  # 새로 들어온 요청, 계산 결과를 넣어 다시 프리필할 요청
                 if (job.fresh or job.restart) and not job.cancelled:
-                    self._guard([job], self._prefill)
+                    self._guard([job], self._begin)
+            # 프리필은 한 바퀴에 prefill_chunk 토큰까지만 — 긴 프롬프트가 들어와도 다른 요청의 디코드가 그 청크
+            # 하나만큼만 멈춘다 (예전엔 프롬프트 전체를 다 넣을 때까지 모든 스트림이 멈췄다)
+            room = self.prefill_chunk or float("inf")
+            for job in active:
+                if job.feed is not None and not job.done and not job.cancelled and room > 0:
+                    n = int(min(room, len(job.feed) - job.fed))
+                    self._guard([job], lambda js, n=n: self._prefill_chunk(js[0], n))
+                    room -= n
             rows = [j for j in active if j.next_tok is not None and not j.done and not j.cancelled]
             if rows:
                 self._guard(rows, self._decode)
@@ -405,10 +419,10 @@ class Engine:
                 job.done = True
                 job.out.put(e)
 
-    def _prefill(self, jobs):
-        """새 요청(또는 계산 결과를 넣은 요청)의 문맥을 캐시에 넣고 첫 토큰을 뽑는다 — generate_stream의
-        앞부분과 같은 규칙: 생성 길이는 min(max_tokens, max_seq_len - 문맥), 반복 벌점은 문맥의 토큰에서
-        종료 토큰을 뺀 것."""
+    def _begin(self, jobs):
+        """새 요청(또는 계산 결과를 넣은 요청)의 프리필을 준비한다 — generate_stream의 앞부분과 같은 규칙:
+        생성 길이는 min(max_tokens, max_seq_len - 문맥), 반복 벌점은 문맥의 토큰에서 종료 토큰을 뺀 것.
+        캐시에 없는 부분(job.feed[job.fed:])은 _prefill_chunk가 나눠 넣는다."""
         (job,) = jobs
         L = self.model.cfg.max_seq_len
         first = job.fresh
@@ -442,10 +456,21 @@ class Engine:
             job.seen = torch.zeros(1, self.model.cfg.vocab_size, dtype=torch.bool, device=self.device)
             job.seen[0, ctx] = True
             job.seen[0, job.stop_ids] = False  # 종료 토큰은 벌점에서 뺀다 (generate_stream과 같은 이유)
+        job.feed, job.fed = list(ctx), start
+
+    def _prefill_chunk(self, job, n):
+        """문맥의 다음 n토큰을 캐시 뒤에 넣는다. 마지막 청크면 그 logits로 첫 토큰을 뽑는다. 캐시의 tokens는
+        청크마다 넣은 데까지로 맞춘다 (중간에 취소돼도 다음 요청이 그 접두부를 재사용할 수 있게)."""
+        ctx, a = job.feed, job.fed
+        b = min(len(ctx), a + n)
         with self.lock, torch.no_grad():
-            logits = self.model._step(torch.tensor([ctx[start:]], device=self.device), job.cache)
-        job.cache.tokens = list(ctx)
-        self._sample(job, logits)
+            logits = self.model._step(torch.tensor([ctx[a:b]], device=self.device), job.cache)
+        job.fed = b
+        job.cache.tokens = ctx[:b]
+        self.prefill_chunks_max = max(self.prefill_chunks_max, b - a)
+        if b == len(ctx):
+            job.feed = None
+            self._sample(job, logits)
 
     def _decode(self, jobs):
         with self.lock:
@@ -799,6 +824,8 @@ def main():
                     help="요청 사이 KV 캐시 재사용 끄기 (seed 샘플링을 비트 단위로 재현해야 할 때)")
     ap.add_argument("--cache-slots", type=int, default=4,
                     help="대화별로 따로 둘 프리픽스 캐시 수 = 한 배치로 동시에 생성할 요청 수 (슬롯당 1.2B bf16 100MB)")
+    ap.add_argument("--prefill-chunk", type=int, default=512,
+                    help="한 step에 넣을 최대 프리필 토큰 수 — 긴 프롬프트가 다른 스트림을 멈추는 상한 (0: 안 나눔)")
     ap.add_argument("--api-key", default=os.environ.get("BEBUT_API_KEY"),
                     help="주면 /v1/* 요청에 'Authorization: Bearer <키>'가 있어야 한다 (환경변수 BEBUT_API_KEY)")
     ap.add_argument("--cors-origin", default=None,
@@ -812,7 +839,7 @@ def main():
     model, tok = load_model(args.ckpt, args.tokenizer, device, dtype)
     name = args.name or f"bebut-{model.meta.get('config', 'model')}"
     srv = make_server(Engine(model, tok, name, prefix_cache=not args.no_prefix_cache, cache_slots=args.cache_slots,
-                             calculator=args.calc),
+                             calculator=args.calc, prefill_chunk=args.prefill_chunk),
                       args.host, args.port, args.verbose, args.api_key, args.cors_origin)
     print(f"{name} 서빙 중 — http://{args.host}:{args.port}  (device {device}, "
           f"{next(model.parameters()).dtype}) | Ctrl+C 종료", flush=True)
