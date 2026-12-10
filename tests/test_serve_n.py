@@ -145,3 +145,39 @@ def test_disconnect_cancels_every_choice(model, tiny_tok, monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_several_prompts_in_one_completion_request(served, tiny_tok):
+    """OpenAI처럼 prompt에 여러 개를 주면 k번째 프롬프트의 j번째 답이 index k·n+j. 예전엔 400이었다."""
+    _, port = served
+    prompts = ["대한민국의 수도는", "오늘 날씨가", "옛날 옛적에"]
+    body = {"max_tokens": 8, "temperature": 1.0, "seed": 5}
+    r = post(port, "/v1/completions", {**body, "prompt": prompts, "n": 2})[1]
+    assert [c["index"] for c in r["choices"]] == list(range(6))
+    one = [[post(port, "/v1/completions", {**body, "prompt": x, "seed": 5 + j})[1] for j in range(2)] for x in prompts]
+    for k in range(3):
+        for j in range(2):
+            assert r["choices"][2 * k + j]["text"] == one[k][j]["choices"][0]["text"]
+    assert r["usage"]["prompt_tokens"] == sum(o[0]["usage"]["prompt_tokens"] for o in one)
+    assert r["usage"]["completion_tokens"] == sum(o[j]["usage"]["completion_tokens"] for o in one for j in range(2))
+    ids = [tiny_tok.encode(x) for x in prompts]  # 토큰 id 목록의 목록도 (lm-eval-harness가 묶어 보내는 형식)
+    r2 = post(port, "/v1/completions", {**body, "prompt": ids, "echo": True, "logprobs": 0, "max_tokens": 0})[1]
+    for k, c in enumerate(r2["choices"]):
+        assert c["text"] == tiny_tok.decode(ids[k]) and len(c["logprobs"]["tokens"]) == len(ids[k])
+    ev = sse_events(post(port, "/v1/completions", {**body, "prompt": prompts, "stream": True})[1])
+    texts = [""] * 3
+    for e in ev[:-1]:
+        for c in e["choices"]:
+            texts[c["index"]] += c["text"]
+    assert texts == [o[0]["choices"][0]["text"] for o in one]
+
+
+@pytest.mark.parametrize("body", [
+    {"prompt": ["a"] * 17},
+    {"prompt": ["a"] * 4, "n": 5},
+    {"prompt": ["a", 5]},
+    {"prompt": ["a", ""]},
+])
+def test_too_many_or_bad_prompts_get_400(served, body):
+    _, port = served
+    assert request(port, "POST", "/v1/completions", {**body, "max_tokens": 4})[0] == 400

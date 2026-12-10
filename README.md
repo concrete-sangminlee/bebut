@@ -119,7 +119,8 @@ cd gguf && ollama create bebut -f Modelfile && ollama run bebut
 
 API 서버는 `/v1/chat/completions`(SSE 스트리밍 포함)·`/v1/completions`·`/v1/models`를
 제공해서 openai SDK, LangChain, Open WebUI 등이 `base_url`만 바꿔 붙습니다. 표준 라이브러리만
-씁니다. 생성 옵션은 temperature · top-p · top-k · min-p · repetition penalty · stop 문자열 · seed.
+씁니다. 생성 옵션은 temperature · top-p · top-k · min-p · repetition penalty · stop 문자열 · seed,
+여러 답(`n`)과 logprobs(스트리밍 포함), 이어쓰기의 프롬프트 여러 개 · echo도 받습니다.
 동시 요청은 한 배치로 생성합니다(continuous batching) — 진행 중인 요청 전부를 한 forward로 한 토큰씩
 디코드하고, 끝난 요청은 바로 빠지고 새 요청은 다음 step에 들어옵니다. 긴 프롬프트는 512토큰씩 나눠
 디코드 사이에 넣어(chunked prefill) 다른 스트림이 오래 멈추지 않습니다. CPU 4코어 실측에서 동시 8개의

@@ -12,7 +12,7 @@ base_url만 바꾸면 그대로 붙는다. 프레임워크(FastAPI 등) 없이 h
   GET  /health               상태
   GET  /v1/models            모델 목록 (GET /v1/models/<이름>도)
   POST /v1/chat/completions  대화 (stream: true면 Server-Sent Events, logprobs · top_logprobs, n)
-  POST /v1/completions       문장 이어쓰기 (베이스 모델용, logprobs · echo — lm-eval-harness의
+  POST /v1/completions       문장 이어쓰기 (베이스 모델용, 프롬프트 여러 개, logprobs · echo — lm-eval-harness의
                              local-completions가 쓰는 형식이라 이 서버로 바로 채점할 수 있다)
 
 n > 1이면 답마다 따로 요청을 만들어 한 배치로 생성한다(seed를 주면 i번째 답은 seed+i). 스트리밍에서도
@@ -67,6 +67,7 @@ class BadRequest(Exception):
 
 TOP_LOGPROBS_MAX = 20  # OpenAI와 같은 상한
 N_MAX = 16  # 한 요청에 받을 답 수(n)의 상한 — 답마다 배치의 한 자리(캐시 슬롯)를 쓴다
+PROMPTS_MAX = 16  # /v1/completions가 한 요청에 받는 프롬프트 수의 상한 (프롬프트 수 × n도 이 값까지)
 
 
 _END = object()  # 스케줄러 → stream: 이 요청의 생성이 끝났다
@@ -255,14 +256,22 @@ class Engine:
         L = self.model.cfg.max_seq_len
         return fit_messages(self.tok, clean, max(L // 2, L - max_tokens))
 
-    def text_prompt(self, req, max_tokens):
-        """텍스트 완성 프롬프트. 생성할 자리를 chat과 같은 규칙으로 남긴다 — 예전엔 늘 L-1토큰을
-        남겨, 긴 프롬프트면 max_tokens와 무관하게 한 토큰만 생성했다."""
+    def text_prompt(self, req, max_tokens, n=1):
+        """텍스트 완성 프롬프트 → 토큰 id 목록, 또는 프롬프트가 여러 개면(OpenAI처럼 문자열 · 토큰 id 목록의
+        목록) 그 목록. 생성할 자리를 chat과 같은 규칙으로 남긴다 — 예전엔 늘 L-1토큰을 남겨, 긴 프롬프트면
+        max_tokens와 무관하게 한 토큰만 생성했다."""
         prompt = req.get("prompt")
-        if isinstance(prompt, list) and len(prompt) == 1 and isinstance(prompt[0], (str, list)):
-            prompt = prompt[0]
         L = self.model.cfg.max_seq_len
         keep = max(L // 2, L - max_tokens)
+        if isinstance(prompt, list) and prompt and all(isinstance(x, (str, list)) for x in prompt):
+            if len(prompt) == 1:
+                return self._one_prompt(prompt[0], keep)
+            if len(prompt) * n > PROMPTS_MAX:
+                raise BadRequest(f"프롬프트 수 × n은 {PROMPTS_MAX}까지입니다")
+            return [self._one_prompt(x, keep) for x in prompt]
+        return self._one_prompt(prompt, keep)
+
+    def _one_prompt(self, prompt, keep):
         # 토큰 id 목록도 받는다 (OpenAI API 형식 — lm-eval-harness가 미리 토큰화해 보낸다)
         if isinstance(prompt, list) and prompt and all(isinstance(t, int) and not isinstance(t, bool) for t in prompt):
             if not all(0 <= t < self.model.cfg.vocab_size for t in prompt):
@@ -537,12 +546,15 @@ class Engine:
         (index, 텍스트 조각 | None, 새로 생긴 logprob 항목 | None, 결과 | None)을 yield 한다. 텍스트 조각과
         함께 오는 항목은 그 조각까지 생성한 토큰의 것이다. 답 하나가 끝나면 조각 None과 남은 항목, 결과
         (finish_reason, 생성 토큰 수, 캐시 재사용 토큰 수)가 온다. seed를 주면 i번째 답은 seed+i라 0번 답은
-        n=1 요청과 같다. n=1이면 스레드 없이 stream을 그대로 돈다. 이 생성기를 닫으면 남은 답을 모두 취소한다."""
+        n=1 요청과 같다. n=1이면 스레드 없이 stream을 그대로 돈다. 이 생성기를 닫으면 남은 답을 모두 취소한다.
+        ids가 프롬프트 여러 개(토큰 id 목록의 목록)면 k번째 프롬프트의 j번째 답이 index k·n+j다 (OpenAI와 같다)."""
+        prompts = ids if ids and isinstance(ids[0], list) else [ids]
         n = p.get("n", 1)
+        total = len(prompts) * n
 
         def drive(i, pi, on_job):
             lp = [] if want_logprobs else None
-            it, sent = self.stream(ids, pi, chat, lp, on_job), 0
+            it, sent = self.stream(prompts[i // n], pi, chat, lp, on_job), 0
 
             def new():
                 nonlocal sent
@@ -560,7 +572,7 @@ class Engine:
             finally:
                 it.close()  # 끊긴 클라이언트 → 요청 취소
 
-        if n == 1:
+        if total == 1:
             yield from drive(0, p, None)
             return
 
@@ -579,11 +591,12 @@ class Engine:
             except BaseException as e:  # noqa: BLE001 — 소비하는 쪽에서 다시 던진다
                 events.put((i, e, None, None))
 
-        for i in range(n):
-            pi = p if p["seed"] is None or i == 0 else {**p, "seed": (p["seed"] + i) % 2**63}
+        for i in range(total):
+            j = i % n
+            pi = p if p["seed"] is None or j == 0 else {**p, "seed": (p["seed"] + j) % 2**63}
             threading.Thread(target=run, args=(i, pi), name=f"bebut-choice-{i}", daemon=True).start()
         try:
-            left = n
+            left = total
             while left:
                 ev = events.get()
                 if isinstance(ev[1], BaseException):
@@ -598,7 +611,7 @@ class Engine:
 
     def complete_many(self, ids, p, chat=True, want_logprobs=False):
         """stream_many를 끝까지 돌려 답마다 (텍스트, logprob 항목 | None, finish, 토큰 수, 캐시 재사용) 목록."""
-        n = p.get("n", 1)
+        n = p.get("n", 1) * (len(ids) if ids and isinstance(ids[0], list) else 1)
         texts, entries, results = [[] for _ in range(n)], [[] if want_logprobs else None for _ in range(n)], [None] * n
         for i, piece, new, result in self.stream_many(ids, p, chat, want_logprobs):
             if piece:
@@ -823,7 +836,8 @@ def make_handler(engine: Engine, verbose=False, api_key=None, cors_origin=None):
                 if not isinstance(req.get("stream_options") or {}, dict):
                     raise BadRequest("stream_options는 객체여야 합니다")
                 p = engine.sampling(req, chat)
-                ids = (engine.chat_prompt if chat else engine.text_prompt)(req, p["max_tokens"])
+                ids = (engine.chat_prompt(req, p["max_tokens"]) if chat
+                       else engine.text_prompt(req, p["max_tokens"], p["n"]))
             except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
                 # RecursionError: 아주 깊게 중첩된 JSON — 예전엔 핸들러가 죽어 응답 없이 연결이 끊겼다
                 return self._error(400, "UTF-8 JSON 형식이 아닙니다")
@@ -836,7 +850,9 @@ def make_handler(engine: Engine, verbose=False, api_key=None, cors_origin=None):
             base = {"id": rid, "created": created, "model": engine.name}
 
             want = p["logprobs"] is not None
-            n = p["n"]
+            prompts = ids if ids and isinstance(ids[0], list) else [ids]  # /v1/completions는 여러 개일 수 있다
+            n = p["n"] * len(prompts)  # 답(choice) 수 — k번째 프롬프트의 j번째 답이 index k·n+j
+            n_prompt = sum(len(x) for x in prompts)
             chunk_obj = obj + (".chunk" if chat else "")
 
             if req.get("stream"):
@@ -871,7 +887,7 @@ def make_handler(engine: Engine, verbose=False, api_key=None, cors_origin=None):
                         self._sse({**base, "object": chunk_obj, "choices": [choice]})
                     if (req.get("stream_options") or {}).get("include_usage"):
                         # OpenAI와 같이: choices가 빈 마지막 청크에 usage를 싣는다
-                        self._sse({**base, "object": chunk_obj, "choices": [], "usage": usage(len(ids), n_out, cached)})
+                        self._sse({**base, "object": chunk_obj, "choices": [], "usage": usage(n_prompt, n_out, cached)})
                     self._sse("[DONE]")
                 except (BrokenPipeError, ConnectionResetError):
                     it.close()  # 클라이언트가 끊으면 그 요청(답 전부)을 배치에서 뺀다
@@ -888,22 +904,23 @@ def make_handler(engine: Engine, verbose=False, api_key=None, cors_origin=None):
 
             try:
                 outs = engine.complete_many(ids, p, chat, want)
-                echoed = engine.prompt_logprobs(ids, p["logprobs"]) if p["echo"] and want else None
+                echoed = [engine.prompt_logprobs(x, p["logprobs"]) if p["echo"] and want else None for x in prompts]
             except Exception as e:  # 예전엔 핸들러가 죽어 응답 없이 연결이 끊겼다
                 print(f"생성 중 오류: {type(e).__name__}: {e}", flush=True)
                 return self._error(500, f"생성 중 오류: {type(e).__name__}", "server_error")
             choices = []
-            prompt_text = engine.tok.decode(ids) if p["echo"] and not chat else ""
             for i, (text, entries, finish, _, _) in enumerate(outs):
+                k = i // p["n"]  # 이 답의 프롬프트
+                prompt_text = engine.tok.decode(prompts[k]) if p["echo"] and not chat else ""
                 if chat:
                     choices.append({"index": i, "message": {"role": "assistant", "content": text},
                                     "finish_reason": finish,
                                     "logprobs": chat_logprobs(engine.tok, entries) if want else None})
                 else:
-                    lp = completion_logprobs(engine.tok, (echoed or []) + entries) if want else None
+                    lp = completion_logprobs(engine.tok, (echoed[k] or []) + entries) if want else None
                     choices.append({"index": i, "text": prompt_text + text, "finish_reason": finish, "logprobs": lp})
             n_out = sum(o[3] for o in outs)
-            self._json(200, {**base, "object": obj, "choices": choices, "usage": usage(len(ids), n_out, outs[0][4])})
+            self._json(200, {**base, "object": obj, "choices": choices, "usage": usage(n_prompt, n_out, outs[0][4])})
 
     return Handler
 
