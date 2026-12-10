@@ -37,16 +37,19 @@ def port(model, tiny_tok):
 
 
 @pytest.mark.parametrize("body", [
-    {**CHAT, "n": 2},
+    {**CHAT, "n": 17},
+    {**CHAT, "n": 0},
+    {**CHAT, "n": True},
+    {**CHAT, "n": "2"},
     {**CHAT, "stop": ["a", "b", "c", "d", "e"]},
     {**CHAT, "stream": "false"},
-    {**CHAT, "logprobs": True, "stream": True},
     {**CHAT, "top_logprobs": 2},
     {**CHAT, "logprobs": True, "top_logprobs": 99},
     {**CHAT, "echo": True},
 ])
 def test_unsupported_requests_are_refused_not_ignored(port, body):
-    """예전엔 n=2에 답 하나, logprobs에 null, stop 5개 중 앞 4개, stream:"false"에 SSE를 돌려줬다."""
+    """예전엔 n=2에 답 하나, logprobs에 null, stop 5개 중 앞 4개, stream:"false"에 SSE를 돌려줬다.
+    n은 이제 1~16을 받는다 (tests/test_serve_n.py)."""
     status, _, payload = request(port, "POST", "/v1/chat/completions", body)
     assert status == 400 and "message" in json.loads(payload)["error"]
 

@@ -3,6 +3,12 @@
 굵직한 변화만 적습니다. 자세한 경위·측정·테스트는 각 PR 본문과 [docs/RESULTS.md](docs/RESULTS.md)에 있습니다.
 날짜는 main에 들어간 날입니다.
 
+## 다음 버전 (main에 들어감, 아직 버전 번호 없음)
+
+- **여러 답 `n` · 스트리밍 logprobs** — 예전엔 둘 다 400이었다. `n`(1~16)개 답을 한 배치로 생성하고(`seed`+i),
+  스트리밍 청크마다 그 조각의 토큰 logprobs를 싣는다.
+- **여러 프롬프트** — `/v1/completions`에 프롬프트 목록(최대 16)을 주면 한 배치로 생성한다(예전엔 400).
+
 ## 0.3.0 — 2026-12 (도구 사용 · 동시 서빙)
 
 - **계산기 도구** ([#15](https://github.com/concrete-sangminlee/bebut/pull/15), [#17](https://github.com/concrete-sangminlee/bebut/pull/17)) —
