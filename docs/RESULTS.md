@@ -288,8 +288,9 @@ SFT 검증 loss가 일반화가 아니라 기억을 재고 있었습니다. 그�
 있는 서버에서 **`./remeasure.sh` 한 번**이면 학습 없이 잴 수 있는 것(아래 표의 ①)을 순서대로 만들고,
 annealing 직전/최종 · 베이스/SFT를 같은 문항끼리 짝 비교해 차이가 표본 오차보다 큰지까지 출력합니다.
 결과 파일이 있는 단계는 건너뛰므로 중간에 끊겨도 다시 부르면 이어집니다 (`DRY_RUN=1`로 명령만 확인).
-학습이 필요한 것(② — 산술 SFT · 계산기 SFT와 그 평가 · 짝 비교)은 **`./experiments.sh`**가 같은 방식으로
-돌립니다(끊긴 SFT는 `resume.pt`에서 이어 감). 오염 재검사는 `CONTAMINATION=1 ./experiments.sh`.
+학습이 필요한 것(② — 산술 SFT · 계산기 SFT와 그 평가, 반복 억제, DPO, 짝 비교)은 **`./experiments.sh`**가
+같은 방식으로 돌립니다(끊긴 학습은 `resume.pt`에서 이어 감). DPO는 선호 쌍 데이터가 저장소에 없어
+`DPO_DATA=prefs.jsonl ./experiments.sh`로 줄 때만, 오염 재검사는 `CONTAMINATION=1 ./experiments.sh`.
 끝나면 `python report.py`가 `logs/`의 결과를 이 문서에 옮길 표(점수 · 95% 구간 · 짝 비교)로 만듭니다.
 
 | 질문 | 방법 | 비교 기준 |
@@ -300,8 +301,8 @@ annealing 직전/최종 · 베이스/SFT를 같은 문항끼리 짝 비교해 �
 | ① 양자화가 품질을 얼마나 깎나? | `python -m evals.quant_quality --ckpt …` (F16 · Q8_0 · Q4_0의 perplexity 변화) | 구조가 같은 공개 모델의 실측 ([INFERENCE.md](INFERENCE.md)) |
 | ② 합성 산술 데이터로 계산이 되나? | `--extra-data data/math_sft.jsonl --out-dir checkpoints/math`로 SFT → `evals/math_heldout_ko.json` 200문항 | 기존 SFT 모델의 같은 200문항 |
 | ② 계산기 도구로 큰 수도 맞히나? | `make_math_sft --calc --big-ratio 0.3`으로 SFT → `sft_eval.py --calc --questions evals/math_big_heldout_ko.json` (README "다음 단계") | 같은 모델의 `--calc` 없는 점수, 자릿수 풀이 모델 |
-| DPO가 대화 품질을 올리나? | `dpo.py` → `sft_eval.py` (멈춤·반복·정답률) + KOBEST | SFT 최종 |
-| 반복 억제가 반복 루프를 줄이나? | `sft_eval.py --repetition-penalty 1.1` | 같은 모델, 1.0 |
+| ② DPO가 대화 품질을 올리나? | `dpo.py` → `sft_eval.py` (멈춤·반복·정답률) + KOBEST — `DPO_DATA=… ./experiments.sh` 9 · 10단계 → `logs/sft_eval_dpo.json` | SFT 최종 (같은 파일, 짝 비교) |
+| ② 반복 억제가 반복 루프를 줄이나? | `sft_eval.py --repetition-penalty 1.1` — `./experiments.sh` 8단계 → `logs/sft_eval_rep11.json` | 같은 모델, 1.0 (`logs/sft_eval_rep.json`, 짝 비교) |
 | ① 서빙이 GPU에서 얼마나 빠른가? | `bench_serve.py --config base_1b` (remeasure.sh 5단계) — 동시 1·2·4·8개 합계 처리량, 긴 프롬프트가 만드는 공백 | CPU 126M 실측 ([OPERATIONS](OPERATIONS.md#모델-서빙)) |
 | ② 새 오염 검사 방식(띄어쓰기를 뺀 글자 조각)으로 오염이 얼마나 늘어나나? | §8의 `python -m evals.contamination` 재실행(`CONTAMINATION=1 ./experiments.sh` — 오염 id는 `logs/contaminated_ids_v2.json`에 따로) (원본 데이터 106GB를 다시 내려받는다, 4코어 약 3~4시간) | §8의 표(예전 방식 — 하한) |
 | ① 학습 중 본 기출 문항을 기억하나? | `final_eval.py --exclude-ids evals/contaminated_ids.json`의 `excluded_acc` (오염 KMMLU 678문항만의 점수, §8) | 같은 모델의 나머지 문항 점수 |
