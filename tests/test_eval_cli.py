@@ -219,6 +219,16 @@ def test_remeasure_script_end_to_end(ws, tmp_path):
     except ImportError:
         assert "llama-cpp-python이 없다" in out and "건너뛴 단계" in out
 
+    # report.py가 실제 결과 파일 형식 그대로 표를 만든다 (형식이 바뀌면 여기서 깨진다)
+    rep = subprocess.run([sys.executable, os.path.join(ROOT, "report.py"), "--logs", str(tmp_path),
+                          "--out", str(tmp_path / "report.md")], env=env, capture_output=True, text=True, timeout=120)
+    assert rep.returncode == 0, rep.stderr[-2000:]
+    for head in ("사전학습 평가", "SFT 평가", "원문 기준 bits-per-byte", "서빙 속도",
+                 "A = annealing 직전  →  B = 최종"):
+        assert head in rep.stdout, head
+    assert f"| kmmlu (n={final['최종']['bench']['kmmlu']['n']}) |" in rep.stdout
+    (tmp_path / "report.md").unlink()
+
     again = remeasure()  # 결과가 있으면 다시 재지 않는다
     assert again.count("[건너뜀]") >= 4 and "=====" not in again
 

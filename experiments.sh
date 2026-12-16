@@ -107,4 +107,4 @@ for tag in math big; do
   compare "$OUT/sft_eval_$tag.json" "$OUT/sft_eval_${tag}_calc.json" "기준" "계산기"
 done
 
-finish "끝. 결과는 $OUT/ 아래에 있다 — 수치를 docs/RESULTS.md · README '다음 단계'에 옮긴다."
+finish "끝. 결과는 $OUT/ 아래에 있다 — \`$PY report.py --logs $OUT\`가 docs/RESULTS.md에 옮길 표를 만든다."

@@ -70,6 +70,13 @@ def test_experiments_script_end_to_end(ws):
     assert out.count("A = 기준  →  B = 산술") == 2 and out.count("A = 기준  →  B = 계산기") == 2
     assert "CONTAMINATION=1일 때만" in out
 
+    rep = subprocess.run([sys.executable, os.path.join(ROOT, "report.py"), "--logs", str(ws / "logs")],
+                         env={**os.environ, "PYTHONPATH": ROOT}, capture_output=True, text=True, timeout=120)
+    assert rep.returncode == 0, rep.stderr[-2000:]
+    assert "산술 평가셋" in rep.stdout and "큰 수 평가셋" in rep.stdout
+    assert "| 기준 | 산술 | 계산기 (계산기 켬) |" in rep.stdout
+    assert rep.stdout.count("A = 기준  →  B = 계산기") == 2
+
     code, again = run(ws)  # 다 끝났으면 아무것도 다시 하지 않는다
     assert code == 0 and again.count("[건너뜀]") == 9 and "sft.py --" not in again
 
