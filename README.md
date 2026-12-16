@@ -165,9 +165,11 @@ pre-tokenizer"로 거부하기 때문입니다.
 
 ## 다음 단계: 계산 보완 · 계산기 도구 · DPO
 
-산술 SFT와 계산기 SFT의 데이터 생성 → 학습 → 평가 → 기준 모델과의 짝 비교는 `./experiments.sh` 한 번으로
-합니다(1.2B SFT 둘, GPU 한 장에 약 11시간). 끊기면 다시 부르면 이어서 학습하고, 생성한 학습 데이터가 평가셋과
-조합이 하나라도 겹치면 멈춥니다. 아래는 그 안에서 도는 명령입니다.
+산술 SFT와 계산기 SFT의 데이터 생성 → 학습 → 평가 → 기준 모델과의 짝 비교, 반복 억제(1.0 · 1.1) 비교는
+`./experiments.sh` 한 번으로 합니다(1.2B SFT 둘, GPU 한 장에 약 11시간). 선호 쌍 데이터를 주면
+(`DPO_DATA=prefs.jsonl ./experiments.sh`, `hf:<dataset>`도 된다) DPO 학습과 기준 SFT와의 비교까지 합니다.
+끊기면 다시 부르면 이어서 학습하고, 생성한 학습 데이터가 평가셋과 조합이 하나라도 겹치면 멈춥니다.
+아래는 그 안에서 도는 명령입니다.
 
 ```bash
 # 계산 약점(0%) 보완 실험 — 풀이를 보여주는 산술 대화 2만 개를 SFT에 섞는다
@@ -182,8 +184,12 @@ python sft.py --base checkpoints/base_1b/latest.pt --config sft_1b --extra-data 
 python sft_eval.py --questions evals/math_big_heldout_ko.json --skip-kobest --calc --models 계산기=checkpoints/calc/sft_1b/latest.pt --out logs/sft_eval_calc.json
 python sample.py --ckpt checkpoints/calc/sft_1b/latest.pt --chat --calc      # serve.py도 --calc
 
+# 반복 억제 — 같은 모델 · 같은 대화 문항을 --repetition-penalty 1.0과 1.1로 (반복 루프 비율 비교)
+python sft_eval.py --skip-kobest --repetition-penalty 1.1 --models "억제 1.1=checkpoints/sft_1b/latest.pt" --out logs/sft_eval_rep11.json
+
 # DPO — 같은 질문의 좋은 답·나쁜 답 쌍으로 선호를 학습 (prefs.jsonl은 직접 준비)
-python dpo.py --base checkpoints/sft_1b/latest.pt --config dpo_1b --data prefs.jsonl
+python dpo.py --base checkpoints/sft_1b/latest.pt --config dpo_1b --data prefs.jsonl --out-dir checkpoints/dpo
+python sft_eval.py --models 기준=checkpoints/sft_1b/latest.pt DPO=checkpoints/dpo/dpo_1b/latest.pt --out logs/sft_eval_dpo.json
 ```
 
 - **산술 데이터**는 `47 + 38 = (40 + 30) + (7 + 8) = 70 + 15 = 85`처럼 자리별 풀이를 보여주고,
@@ -314,7 +320,7 @@ watch_milestones.sh      새 스냅샷이 생기면 eval_milestones.py로 평가
 gen_samples.py           학습 중인 체크포인트에서 CPU로 샘플 몇 개 (GPU를 건드리지 않는다)
 pause_at_19200.sh        기록용 — 1.2B 학습의 annealing 전환점 스냅샷을 만든 스크립트 (지금은 train.py가 자동)
 remeasure.sh             서버에서 한 번에: 미측정 수치(평가 재실행 · 원문 BPB · 양자화 품질 · 서빙 속도) + 짝 비교
-experiments.sh           서버에서 한 번에: 학습이 필요한 실험(산술 SFT · 계산기 SFT → 평가 · 짝 비교, 오염 재검사)
+experiments.sh           서버에서 한 번에: 학습이 필요한 실험(산술 · 계산기 SFT, 반복 억제, DPO → 평가 · 짝 비교, 오염 재검사)
 _steps.sh                두 스크립트가 함께 쓰는 단계 실행기 (결과가 있으면 건너뜀 · 실패를 모아 알림)
 test_model.py            모델 검증 6종
 tests/                   pytest — 추론, 채점 회귀, 데이터로더, 학습·SFT·DPO e2e, 서버, CLI, HF·GGUF 내보내기

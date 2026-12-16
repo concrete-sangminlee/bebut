@@ -104,13 +104,19 @@ def chat_rows(doc, labels):
     return rows
 
 
-def sft(doc):
-    labels = list(doc)
-    out = ["### SFT 평가 (sft_eval_v2.json)", "", table(["항목"] + labels, chat_rows(doc, labels) +
-                                                        bench_rows(doc, labels))]
-    if len(labels) >= 2:
-        out += ["", comparisons(doc, labels[0], doc, labels[-1])]
-    return "\n".join(out)
+def chat_section(title):
+    """sft_eval 결과 한 파일 → 대화 점수 · 벤치마크 표와 처음 → 마지막 모델의 짝 비교."""
+    def section(doc):
+        labels = list(doc)
+        out = [f"### {title}", "", table(["항목"] + labels, chat_rows(doc, labels) + bench_rows(doc, labels))]
+        if len(labels) >= 2:
+            out += ["", comparisons(doc, labels[0], doc, labels[-1])]
+        return "\n".join(out)
+    return section
+
+
+sft = chat_section("SFT 평가 (sft_eval_v2.json)")
+dpo = chat_section("DPO — 기준 SFT와 비교 (sft_eval_dpo.json)")
 
 
 def bpb(doc):
@@ -170,6 +176,20 @@ def math(logs):
     return "\n".join(out).rstrip() or None
 
 
+def repetition(logs):
+    """반복 억제 1.0 · 1.1 (같은 모델을 두 파일에 나눠 잰다)."""
+    off, on = load(logs, "sft_eval_rep.json"), load(logs, "sft_eval_rep11.json")
+    if not off and not on:
+        return None
+    docs = {**(off or {}), **(on or {})}
+    labels = list(docs)
+    out = ["### 반복 억제 (sft_eval_rep.json · sft_eval_rep11.json — 같은 SFT 모델, --repetition-penalty)", "",
+           table(["항목"] + labels, chat_rows(docs, labels))]
+    if off and on and "억제 없음" in off and "억제 1.1" in on:
+        out += ["", comparisons(off, "억제 없음", on, "억제 1.1")]
+    return "\n".join(out)
+
+
 def contamination(doc, old=None):
     rows = []
     for name, e in doc["evals"].items():
@@ -190,9 +210,12 @@ def build(logs, old_contamination=None):
         doc = load(logs, name)
         if doc:
             parts.append(fn(doc))
-    m = math(logs)
-    if m:
-        parts.append(m)
+    for m in (math(logs), repetition(logs)):
+        if m:
+            parts.append(m)
+    doc = load(logs, "sft_eval_dpo.json")
+    if doc:
+        parts.append(dpo(doc))
     doc = load(logs, "contamination_v2.json")
     if doc:
         old = None

@@ -255,6 +255,7 @@ def main():
         r = chat_eval(model, tok, questions, args.max_new, args.repetition_penalty,
                       excluded_items(exclude, args.questions), calc=args.calc)
         r["calc"] = args.calc
+        r["repetition_penalty"] = args.repetition_penalty  # 같은 모델의 1.0 · 1.1 결과를 파일만 보고 구분한다
         print(f"  대화 정답률(비오염) {r['heldout_acc']}% | 유형별 {r['by_type']}", flush=True)
         print(f"  스스로 멈춤 {r['stop_rate']}% | 반복 루프 {r['repeat_rate']}%", flush=True)
         answers_md.append(f"\n## {label}\n")

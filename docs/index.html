@@ -312,7 +312,7 @@ python export_hf.py --ckpt checkpoints/sft_1b/latest.pt --out hf/bebut-1.2b-sft
 python export_gguf.py --ckpt checkpoints/sft_1b/latest.pt --out gguf/bebut.gguf --type q8_0
 cd gguf && ollama create bebut -f Modelfile && ollama run bebut
 
-# 체크포인트가 있는 서버에서: 미측정 수치 재측정 · 남은 학습 실험(산술 · 계산기 SFT) · RESULTS 표
+# 체크포인트가 있는 서버에서: 미측정 수치 재측정 · 남은 학습 실험(산술 · 계산기 SFT, 반복 억제, DPO) · RESULTS 표
 ./remeasure.sh
 ./experiments.sh
 python report.py
