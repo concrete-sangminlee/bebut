@@ -307,8 +307,9 @@ def generate(n, test_n, seed=0, test_ratio=0.1, word_ratio=0.25, calc=False, big
 
 
 def overlap(train, heldout):
-    """학습 대화와 평가 문항이 함께 가진 (연산, a, b) 조합 — 겹치면 평가가 기억을 잰다."""
-    key = lambda m: (m["op"], m["a"], m["b"])  # noqa: E731
+    """학습 대화와 평가 문항이 함께 가진 (연산, a, b) 조합 — 겹치면 평가가 기억을 잰다. 덧셈 · 곱셈은
+    순서를 바꾼 것도 같은 문제로 본다(canon — generate가 나누는 기준과 같다)."""
+    key = lambda m: canon(m["op"], m["a"], m["b"])  # noqa: E731
     seen = {key(r["meta"]) for r in train}
     return sorted({key(q["meta"]) for q in heldout if "meta" in q} & seen)
 

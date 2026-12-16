@@ -181,3 +181,19 @@ def test_several_prompts_in_one_completion_request(served, tiny_tok):
 def test_too_many_or_bad_prompts_get_400(served, body):
     _, port = served
     assert request(port, "POST", "/v1/completions", {**body, "max_tokens": 4})[0] == 400
+
+
+def test_cached_tokens_count_every_prompt(served):
+    """프롬프트 여러 개의 cached_tokens는 프롬프트마다 재사용한 토큰의 합이다. 예전엔 첫 프롬프트 것만 세어,
+    둘째 프롬프트만 캐시에 있으면 0이었다."""
+    _, port = served
+    warm = {"prompt": "캐시에 남을 두 번째 프롬프트입니다", "max_tokens": 2, "temperature": 0}
+    post(port, "/v1/completions", warm)
+    c = post(port, "/v1/completions", warm)[1]["usage"]["prompt_tokens_details"]["cached_tokens"]
+    assert c > 0
+    body = {**warm, "prompt": ["처음 보는 첫 번째 프롬프트 가나다", warm["prompt"]]}
+    r = post(port, "/v1/completions", body)[1]
+    assert r["usage"]["prompt_tokens_details"]["cached_tokens"] >= c
+    ev = sse_events(post(port, "/v1/completions", {**body, "prompt": ["또 처음 보는 프롬프트 라마바", warm["prompt"]],
+                                                   "stream": True, "stream_options": {"include_usage": True}})[1])
+    assert ev[-2]["usage"]["prompt_tokens_details"]["cached_tokens"] >= c

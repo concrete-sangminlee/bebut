@@ -80,14 +80,42 @@ step "3. 계산기 데이터" "$CALC_DATA" -- \
 
 sft_train "4. 계산기 SFT" "$CALC_DIR" "$CALC_DATA"
 
+# 끝난 학습의 모델만 평가한다 — resume.pt가 남아 있으면 latest.pt는 학습 중간의 것이라(학습 단계가 실패했거나
+# --stop-after) 없는 파일을 요구해 평가를 건너뛰게 한다. 예전엔 중간 모델을 평가한 결과가 남아, 학습을 마저 끝낸
+# 뒤에도 '이미 있다'로 건너뛰었다
+ready() {  # ready <출력 폴더> — 평가에 쓸 체크포인트 경로 (학습이 덜 끝났으면 없는 경로)
+  if [ -f "$1/$SFT_CONFIG/resume.pt" ]; then
+    echo "$1/$SFT_CONFIG/학습이-덜-끝남(resume.pt가-남아-있다)"
+  else
+    echo "$1/$SFT_CONFIG/latest.pt"
+  fi
+}
+# 평가한 뒤에 모델이 바뀌었으면(이어서 학습을 끝냈다) 그 결과는 옛것이다 — 치워 두고 다시 잰다
+drop_stale() {  # drop_stale <결과 파일> <모델...>
+  local out="$1" m
+  shift
+  [ -s "$out" ] || return 0
+  for m in "$@"; do
+    if [ -f "$m" ] && [ "$m" -nt "$out" ]; then
+      echo "[다시 잰다] $out — $m 이 그 뒤에 바뀌었다 (옛 결과는 $out.stale)"
+      [ -n "${DRY_RUN:-}" ] || mv "$out" "$out.stale"
+      return 0
+    fi
+  done
+}
+MATH_READY="$(ready "$MATH_DIR")"
+CALC_READY="$(ready "$CALC_DIR")"
+
 # 평가: 계산기 모델만 도구를 켜고 따로 잰다 (sft_eval.py의 --calc는 파일 안의 모든 모델에 걸린다).
 # 문항이 같으므로 파일이 달라도 짝 비교가 된다
 for set in "5. 산술 평가:math:$MATH_Q" "6. 큰 수 평가:big:$BIG_Q"; do
   IFS=: read -r name tag q <<< "$set"
-  step "$name — 기준 · 산술" "$OUT/sft_eval_$tag.json" "$SFT" "$MATH" -- \
+  drop_stale "$OUT/sft_eval_$tag.json" "$SFT" "$MATH"
+  drop_stale "$OUT/sft_eval_${tag}_calc.json" "$CALC"
+  step "$name — 기준 · 산술" "$OUT/sft_eval_$tag.json" "$SFT" "$MATH_READY" -- \
     "$PY" sft_eval.py --questions "$q" "${EVAL_ARGS[@]}" --models "기준=$SFT" "산술=$MATH" \
     --out "$OUT/sft_eval_$tag.json" --answers-out "$OUT/sft_eval_${tag}_answers.md"
-  step "$name — 계산기" "$OUT/sft_eval_${tag}_calc.json" "$CALC" -- \
+  step "$name — 계산기" "$OUT/sft_eval_${tag}_calc.json" "$CALC_READY" -- \
     "$PY" sft_eval.py --questions "$q" "${EVAL_ARGS[@]}" --calc --models "계산기=$CALC" \
     --out "$OUT/sft_eval_${tag}_calc.json" --answers-out "$OUT/sft_eval_${tag}_calc_answers.md"
 done
