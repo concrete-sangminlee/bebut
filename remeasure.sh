@@ -75,4 +75,4 @@ step "5. 서빙 속도" "$OUT/serve_bench.json" -- \
 compare "$OUT/final_eval_v2.json" "$OUT/final_eval_v2.json" "annealing 직전" "최종"
 compare "$OUT/sft_eval_v2.json" "$OUT/sft_eval_v2.json" "베이스" "SFT 최종"
 
-finish "끝. 결과는 $OUT/ 아래에 있다 — 수치를 docs/RESULTS.md에 옮길 때 † 표시(예전 채점기) 값과 구분해 적는다."
+finish "끝. 결과는 $OUT/ 아래에 있다 — \`$PY report.py --logs $OUT\`가 docs/RESULTS.md에 옮길 표를 만든다 († 표시(예전 채점기) 값과 구분해 적는다)."

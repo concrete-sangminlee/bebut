@@ -304,6 +304,7 @@ final_eval.py            사전학습 최종 평가 (annealing 전/후 비교)
 eval_milestones.py       학습 중 스냅샷 평가 (CPU, 이미 평가한 step은 건너뜀 — watch_milestones.sh가 부른다)
 sft_eval.py              SFT 평가 (자체 문항 + KOBEST)
 compare_evals.py         평가 결과 두 개를 같은 문항끼리 짝 비교 (McNemar · 차이의 95% 구간)
+report.py                측정 결과(logs/*.json) → RESULTS에 옮길 마크다운 표 + 짝 비교 (손으로 옮겨 적지 않게)
 bench.py                 처리량·VRAM 벤치마크
 bench_infer.py           추론 속도 측정 (PyTorch fp32/bf16 · 프리픽스 캐시 · GGUF 타입별)
 bench_serve.py           서버 동시 요청 처리량 · 긴 프롬프트가 만드는 공백 (CPU·GPU)
