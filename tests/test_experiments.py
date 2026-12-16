@@ -95,17 +95,33 @@ def test_interrupted_training_resumes(ws):
                        env={**os.environ, "PYTHONPATH": ROOT}, capture_output=True, text=True, timeout=300)
     assert r.returncode == 0 and (d / "resume.pt").exists(), r.stdout[-2000:] + r.stderr[-2000:]
     (d / "latest.pt").write_bytes(b"mid-training")  # 학습 중에 저장된 latest.pt가 있어도 (비어 있지 않다)
-    os.remove(ws / "logs" / "sft_eval_math.json")
+    result = ws / "logs" / "sft_eval_math.json"  # 끝난 모델로 잰 예전 결과 — 이제 모델이 바뀌었다
+
+    # 이어 가던 학습이 또 실패하면(여기선 데이터가 사라짐) 덜 끝난 모델을 평가하지 않는다. 예전엔 중간 모델의
+    # 평가가 남아, 학습을 마저 끝낸 뒤에도 '이미 있다'로 건너뛰었다
+    code, out = run(ws, SFT_DATA=str(ws / "gone.jsonl"))
+    assert code == 1 and "실패한 단계: 2. 산술 SFT" in out, out[-3000:]
+    assert "[다시 잰다]" in out and "학습이-덜-끝남" in out and not result.exists()
+    assert (ws / "logs" / "sft_eval_math_calc.json").exists()  # 계산기 쪽은 그대로
+
     code, out = run(ws)
     assert code == 0, out[-3000:]
     assert "끊긴 학습을 이어 간다" in out and "--resume" in out and "resume.pt" not in os.listdir(d)
     assert torch.load(d / "latest.pt", map_location="cpu")["config"] == "ci_eval_sft"  # 이어 간 학습이 끝까지
+    assert result.exists() and result.stat().st_mtime >= (d / "latest.pt").stat().st_mtime  # 끝난 모델로 다시 쟀다
 
 
 def test_data_overlapping_the_heldout_set_is_refused(ws, tmp_path):
     train, _ = generate(30, 0, 0)
     leaked = [{"type": "계산", "q": "x", "a": ["1"], "match": "last_number", "meta": train[3]["meta"]}]
-    assert overlap(train, leaked) == [(train[3]["meta"]["op"], train[3]["meta"]["a"], train[3]["meta"]["b"])]
+    m = train[3]["meta"]
+    assert len(overlap(train, leaked)) == 1
+    # 덧셈 · 곱셈은 순서를 바꿔도 같은 문제다 (generate가 나누는 기준과 같게) — 예전엔 놓쳤다
+    for op in ("add", "mul"):
+        row = {"meta": {"op": op, "a": 14, "b": 78}}
+        assert overlap([row], [{"meta": {"op": op, "a": 78, "b": 14}}]) != []
+    assert overlap([{"meta": {"op": "sub", "a": 78, "b": 14}}], [{"meta": {"op": "sub", "a": 14, "b": 78}}]) == []
+    assert m["op"] in ("add", "sub", "mul", "div")
     bad = tmp_path / "leak.json"
     bad.write_text(json.dumps(leaked, ensure_ascii=False), encoding="utf-8")
     out = tmp_path / "out.jsonl"

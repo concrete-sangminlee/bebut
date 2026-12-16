@@ -12,11 +12,17 @@ def bench(acc, n=10, f1=None, items=None):
             **({"items": {"acc_calib": items}} if items else {})}
 
 
+def ex(v):
+    """eval.py가 남기는 모양 그대로 — 지표마다 오염 문항만의 점수 (예전 테스트는 숫자 하나로 만들어, 실제
+    결과에서 report.py가 죽는 것을 못 잡았다)."""
+    return {"acc": v - 0.1, "acc_len": v - 0.05, "acc_calib": v}
+
+
 def test_values_land_in_their_own_column_and_row(tmp_path):
     doc = {"A": {"step": 1, "kobest": {"copa": bench(0.6, f1=0.55, items="1111110000")},
-                 "bench": {"kmmlu": {**bench(0.3), "excluded": 5, "excluded_acc": 0.8}}},
+                 "bench": {"kmmlu": {**bench(0.3), "excluded": 5, "excluded_acc": ex(0.8)}}},
            "B": {"step": 2, "kobest": {"copa": bench(0.7, f1=0.65, items="1111111000")},
-                 "bench": {"kmmlu": {**bench(0.4), "excluded": 5, "excluded_acc": 0.6}}}}
+                 "bench": {"kmmlu": {**bench(0.4), "excluded": 5, "excluded_acc": ex(0.6)}}}}
     (tmp_path / "final_eval_v2.json").write_text(json.dumps(doc), encoding="utf-8")
     out = report.build(str(tmp_path))
     assert "| A (step 1) | B (step 2) |" in out

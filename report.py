@@ -63,8 +63,9 @@ def bench_rows(docs, labels, metric="acc_calib"):
             if group == "kobest" and any(c and c.get("f1") for c in cells):
                 rows.append([f"{name} macro-F1"] + [frac((c.get("f1") or {}).get(metric)) if c else "—"
                                                      for c in cells])
-            ex = [c.get("excluded_acc") if c else None for c in cells]
-            if any(v is not None for v in ex):  # 오염 문항만의 점수 — 기억하는지 (RESULTS §8)
+            # 오염 문항만의 점수 — 기억하는지 (RESULTS §8). eval.py는 지표마다 {acc, acc_len, acc_calib}로 남긴다
+            ex = [(c.get("excluded_acc") or {}).get(metric) if c else None for c in cells]
+            if any(v is not None for v in ex):
                 k = next(c["excluded"] for c in cells if c)
                 rows.append([f"{name} 오염 문항만 (n={k})"] + [frac(v) for v in ex])
     return rows

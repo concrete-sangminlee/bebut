@@ -878,7 +878,8 @@ def make_handler(engine: Engine, verbose=False, api_key=None, cors_origin=None):
                         if result is not None:
                             finish = result[0]
                             n_out += result[1]
-                            cached = result[2] if i == 0 else cached
+                            if i % p["n"] == 0:  # 재사용한 프롬프트 토큰 — 프롬프트마다 첫 답의 것을 더한다
+                                cached += result[2]
                         choice = {"index": i, "logprobs": lp, "finish_reason": finish}
                         if chat:
                             choice["delta"] = {"content": piece} if piece is not None else {}
@@ -920,7 +921,8 @@ def make_handler(engine: Engine, verbose=False, api_key=None, cors_origin=None):
                     lp = completion_logprobs(engine.tok, (echoed[k] or []) + entries) if want else None
                     choices.append({"index": i, "text": prompt_text + text, "finish_reason": finish, "logprobs": lp})
             n_out = sum(o[3] for o in outs)
-            self._json(200, {**base, "object": obj, "choices": choices, "usage": usage(n_prompt, n_out, outs[0][4])})
+            cached = sum(o[4] for o in outs[::p["n"]])  # 프롬프트마다 첫 답이 재사용한 프롬프트 토큰
+            self._json(200, {**base, "object": obj, "choices": choices, "usage": usage(n_prompt, n_out, cached)})
 
     return Handler
 
