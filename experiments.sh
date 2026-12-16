@@ -1,0 +1,110 @@
+#!/bin/bash
+# 학습이 필요한 남은 실험(docs/RESULTS.md §6)을 순서대로 돌린다 — 평가만 하는 remeasure.sh의 짝.
+#
+#   1. 산술 데이터    자리별 풀이 대화 2만 개 (평가셋과 조합이 겹치면 실패)        → data/math_sft.jsonl
+#   2. 산술 SFT      기준 SFT와 같은 설정 + 산술 데이터                           → checkpoints/math/sft_1b/latest.pt
+#   3. 계산기 데이터  계산기 주석(<<식=결과>>) 풀이 2만 개, 큰 수 30%              → data/math_sft_calc.jsonl
+#   4. 계산기 SFT    기준 SFT와 같은 설정 + 계산기 데이터                          → checkpoints/calc/sft_1b/latest.pt
+#   5. 산술 평가     산술 평가셋 200문항: 기준 · 산술, 그리고 계산기(도구 켬)      → logs/sft_eval_math{,_calc}.json
+#   6. 큰 수 평가    큰 수 평가셋 200문항: 같은 세 모델                           → logs/sft_eval_big{,_calc}.json
+#   7. 오염 재검사   CONTAMINATION=1일 때만 — 원본 106GB를 내려받는다(4코어 3~4시간) → logs/contamination_v2.json
+#   끝으로 기준 → 산술, 기준 → 계산기를 같은 문항끼리 짝 비교(McNemar)해 차이가 표본 오차보다 큰지 출력한다.
+#
+# 1.2B SFT는 하나에 약 5.5시간(GPU 한 장)이다. 결과가 이미 있는 단계는 건너뛰고, 학습이 중간에 끊겼으면
+# (resume.pt가 남아 있으면) 다시 부를 때 이어서 학습한다. 한 단계가 실패해도 나머지는 계속하고 끝에 모아 알린다.
+#
+# 사용: ./experiments.sh                     # 학습·평가 전부
+#       CONTAMINATION=1 ./experiments.sh     # 오염 재검사까지
+#       DRY_RUN=1 ./experiments.sh           # 돌릴 명령만 출력
+# 환경변수: PY, DEVICE(auto), OUT(logs), BASE(사전학습 체크포인트), SFT(비교 기준 SFT 모델), SFT_CONFIG(sft_1b),
+#          N(학습 대화 수, 20000), DATA_DIR(data), MATH_DIR(checkpoints/math), CALC_DIR(checkpoints/calc),
+#          TOKENIZER, SFT_DATA(sft.py --data — 기본은 KoAlpaca + KULLM v2), MATH_Q · BIG_Q(평가셋), MAX_NEW
+set -u
+cd "$(dirname "$0")"
+
+PY="${PY:-$([ -x .venv/bin/python ] && echo .venv/bin/python || echo python)}"
+DEVICE="${DEVICE:-auto}"
+OUT="${OUT:-logs}"
+BASE="${BASE:-checkpoints/base_1b/latest.pt}"
+SFT="${SFT:-checkpoints/sft_1b/latest.pt}"
+SFT_CONFIG="${SFT_CONFIG:-sft_1b}"
+N="${N:-20000}"
+DATA_DIR="${DATA_DIR:-data}"
+MATH_DIR="${MATH_DIR:-checkpoints/math}"
+CALC_DIR="${CALC_DIR:-checkpoints/calc}"
+TOKENIZER="${TOKENIZER:-tokenizer/tokenizer.json}"
+MATH_Q="${MATH_Q:-evals/math_heldout_ko.json}"
+BIG_Q="${BIG_Q:-evals/math_big_heldout_ko.json}"
+MATH_DATA="$DATA_DIR/math_sft.jsonl"
+CALC_DATA="$DATA_DIR/math_sft_calc.jsonl"
+MATH="$MATH_DIR/$SFT_CONFIG/latest.pt"
+CALC="$CALC_DIR/$SFT_CONFIG/latest.pt"
+SFT_DATA_ARGS=()
+[ -n "${SFT_DATA:-}" ] && SFT_DATA_ARGS=(--data "$SFT_DATA")
+EVAL_ARGS=(--tokenizer "$TOKENIZER" --skip-kobest --device "$DEVICE")
+[ -n "${MAX_NEW:-}" ] && EVAL_ARGS+=(--max-new "$MAX_NEW")
+mkdir -p "$OUT" "$DATA_DIR"
+
+SKIPPED=()
+FAILED=()
+# shellcheck source=_steps.sh
+source ./_steps.sh   # show · step · compare · finish
+
+# 데이터: 평가셋 두 개와 (연산, 피연산자) 조합이 하나라도 겹치면 쓰지 않는다 (평가가 기억을 재게 된다)
+step "1. 산술 데이터" "$MATH_DATA" -- \
+  "$PY" -m data.make_math_sft --n "$N" --out "$MATH_DATA" --test-out /dev/null \
+  --check-heldout "$MATH_Q" "$BIG_Q"
+
+# sft_train <이름> <출력 폴더> <추가 데이터> — 끝난 학습(latest.pt만 있고 resume.pt는 없음)은 건너뛰고,
+# 끊긴 학습(resume.pt가 있음)은 같은 데이터 인자로 이어 간다
+sft_train() {
+  local name="$1" dir="$2/$SFT_CONFIG" extra="$3" start=(--base "$BASE") need="$BASE"
+  if [ -f "$dir/resume.pt" ]; then
+    start=(--resume "$dir/resume.pt")
+    need="$dir/resume.pt"
+    echo
+    echo "$name: $dir/resume.pt가 있다 — 끊긴 학습을 이어 간다"
+  fi
+  local out="$dir/latest.pt"
+  [ -f "$dir/resume.pt" ] && out="$dir/.not-done"   # latest.pt는 학습 중에도 저장된다 — 끝난 것이 아니다
+  step "$name" "$out" "$need" "$extra" -- \
+    "$PY" sft.py "${start[@]}" --config "$SFT_CONFIG" --tokenizer "$TOKENIZER" \
+    ${SFT_DATA_ARGS[@]+"${SFT_DATA_ARGS[@]}"} --extra-data "$extra" --out-dir "$2" --device "$DEVICE"
+}
+
+sft_train "2. 산술 SFT" "$MATH_DIR" "$MATH_DATA"
+
+step "3. 계산기 데이터" "$CALC_DATA" -- \
+  "$PY" -m data.make_math_sft --calc --big-ratio 0.3 --n "$N" --out "$CALC_DATA" --test-out /dev/null \
+  --check-heldout "$MATH_Q" "$BIG_Q"
+
+sft_train "4. 계산기 SFT" "$CALC_DIR" "$CALC_DATA"
+
+# 평가: 계산기 모델만 도구를 켜고 따로 잰다 (sft_eval.py의 --calc는 파일 안의 모든 모델에 걸린다).
+# 문항이 같으므로 파일이 달라도 짝 비교가 된다
+for set in "5. 산술 평가:math:$MATH_Q" "6. 큰 수 평가:big:$BIG_Q"; do
+  IFS=: read -r name tag q <<< "$set"
+  step "$name — 기준 · 산술" "$OUT/sft_eval_$tag.json" "$SFT" "$MATH" -- \
+    "$PY" sft_eval.py --questions "$q" "${EVAL_ARGS[@]}" --models "기준=$SFT" "산술=$MATH" \
+    --out "$OUT/sft_eval_$tag.json" --answers-out "$OUT/sft_eval_${tag}_answers.md"
+  step "$name — 계산기" "$OUT/sft_eval_${tag}_calc.json" "$CALC" -- \
+    "$PY" sft_eval.py --questions "$q" "${EVAL_ARGS[@]}" --calc --models "계산기=$CALC" \
+    --out "$OUT/sft_eval_${tag}_calc.json" --answers-out "$OUT/sft_eval_${tag}_calc_answers.md"
+done
+
+if [ -n "${CONTAMINATION:-}" ]; then
+  # 새 방식(띄어쓰기를 뺀 24글자 조각) — 오염 id는 따로 써 두고, 확인한 뒤 evals/contaminated_ids.json을 바꾼다
+  step "7. 오염 재검사" "$OUT/contamination_v2.json" -- \
+    "$PY" -m evals.contamination --train koalpaca kullm textbooks wiki namuwiki web \
+    --out "$OUT/contamination_v2.json" --out-ids "$OUT/contaminated_ids_v2.json"
+else
+  echo
+  echo "[건너뜀] 7. 오염 재검사 — CONTAMINATION=1일 때만 (원본 106GB를 내려받는다)"
+fi
+
+for tag in math big; do
+  compare "$OUT/sft_eval_$tag.json" "$OUT/sft_eval_$tag.json" "기준" "산술"
+  compare "$OUT/sft_eval_$tag.json" "$OUT/sft_eval_${tag}_calc.json" "기준" "계산기"
+done
+
+finish "끝. 결과는 $OUT/ 아래에 있다 — 수치를 docs/RESULTS.md · README '다음 단계'에 옮긴다."

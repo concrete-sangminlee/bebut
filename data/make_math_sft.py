@@ -306,6 +306,13 @@ def generate(n, test_n, seed=0, test_ratio=0.1, word_ratio=0.25, calc=False, big
     return train, test
 
 
+def overlap(train, heldout):
+    """학습 대화와 평가 문항이 함께 가진 (연산, a, b) 조합 — 겹치면 평가가 기억을 잰다."""
+    key = lambda m: (m["op"], m["a"], m["b"])  # noqa: E731
+    seen = {key(r["meta"]) for r in train}
+    return sorted({key(q["meta"]) for q in heldout if "meta" in q} & seen)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=20000, help="학습 대화 수")
@@ -315,9 +322,16 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--calc", action="store_true", help="풀이를 계산기 주석(<<식=결과>>)으로 — calc.py와 함께 쓴다")
     ap.add_argument("--big-ratio", type=float, default=0.0, help="큰 수 문제의 비율 (1이면 전부)")
+    ap.add_argument("--check-heldout", nargs="*", default=[],
+                    help="이 평가셋들과 (연산, 피연산자) 조합이 하나라도 겹치면 학습 파일을 쓰지 않고 실패한다")
     args = ap.parse_args()
 
     train, test = generate(args.n, args.test_n, args.seed, calc=args.calc, big_ratio=args.big_ratio)
+    for path in args.check_heldout:
+        hits = overlap(train, json.load(open(path, encoding="utf-8")))
+        if hits:
+            raise SystemExit(f"{path}와 조합 {len(hits)}개가 겹친다 (예: {hits[0]}) — 학습 파일을 쓰지 않는다")
+        print(f"{path}: 겹치는 조합 없음")
     with open(args.out, "w", encoding="utf-8") as f:
         for row in train:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
