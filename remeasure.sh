@@ -41,43 +41,8 @@ fi
 
 SKIPPED=()
 FAILED=()
-
-show() {  # 명령을 읽기 좋게 출력한다 (공백이 든 인자만 따옴표로)
-  local a
-  printf ' '
-  for a in "$@"; do
-    case "$a" in
-      *" "*) printf ' "%s"' "$a" ;;
-      *) printf ' %s' "$a" ;;
-    esac
-  done
-  echo
-}
-
-# step <이름> <결과 파일> <필요한 체크포인트...> -- <명령...>
-step() {
-  local name="$1" out="$2" missing=()
-  shift 2
-  while [ "$1" != "--" ]; do
-    [ -f "$1" ] || missing+=("$1")
-    shift
-  done
-  shift
-  if [ -s "$out" ]; then
-    echo "[건너뜀] $name — $out 이 이미 있다"
-    return 0
-  fi
-  echo
-  echo "[$(date +%F\ %T)] $name"
-  show "$@"
-  [ -n "${DRY_RUN:-}" ] && return 0
-  if [ ${#missing[@]} -gt 0 ]; then
-    echo "  체크포인트가 없어 건너뛴다: ${missing[*]}"
-    SKIPPED+=("$name")
-    return 0
-  fi
-  "$@" || FAILED+=("$name")
-}
+# shellcheck source=_steps.sh
+source ./_steps.sh   # show · step · compare · finish
 
 step "1. 사전학습 평가" "$OUT/final_eval_v2.json" "$PRE" "$BASE" -- \
   "$PY" final_eval.py --ckpts "annealing 직전=$PRE" "최종=$BASE" --exclude-ids evals/contaminated_ids.json \
@@ -107,20 +72,7 @@ step "5. 서빙 속도" "$OUT/serve_bench.json" -- \
   "$PY" bench_serve.py --config "${SERVE_CONFIG:-base_1b}" --device "$DEVICE" --out "$OUT/serve_bench.json"
 
 # 차이가 표본 오차보다 큰가 — 같은 문항끼리 짝 비교
-compare() {  # compare <결과 파일> <기준 라벨> <비교 라벨>
-  [ -s "$1" ] || [ -n "${DRY_RUN:-}" ] || return 0
-  echo
-  show "$PY" compare_evals.py "$1" --a "$2" --b "$3"
-  [ -n "${DRY_RUN:-}" ] && return 0
-  "$PY" compare_evals.py "$1" --a "$2" --b "$3" || FAILED+=("비교: $1")
-}
-compare "$OUT/final_eval_v2.json" "annealing 직전" "최종"
-compare "$OUT/sft_eval_v2.json" "베이스" "SFT 최종"
+compare "$OUT/final_eval_v2.json" "$OUT/final_eval_v2.json" "annealing 직전" "최종"
+compare "$OUT/sft_eval_v2.json" "$OUT/sft_eval_v2.json" "베이스" "SFT 최종"
 
-echo
-[ ${#SKIPPED[@]} -gt 0 ] && printf '건너뛴 단계: %s\n' "${SKIPPED[@]}"
-if [ ${#FAILED[@]} -gt 0 ]; then
-  printf '실패한 단계: %s\n' "${FAILED[@]}"
-  exit 1
-fi
-echo "끝. 결과는 $OUT/ 아래에 있다 — 수치를 docs/RESULTS.md에 옮길 때 † 표시(예전 채점기) 값과 구분해 적는다."
+finish "끝. 결과는 $OUT/ 아래에 있다 — 수치를 docs/RESULTS.md에 옮길 때 † 표시(예전 채점기) 값과 구분해 적는다."
